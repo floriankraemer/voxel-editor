@@ -40,6 +40,19 @@ Binaries:
 - `target/release/voxel-editor`
 - `target/release/voxel-mcp-server`
 
+### Docker (Linux and Windows x86_64)
+
+Needs only Docker with BuildKit and `make`; no local Rust toolchain.
+
+```bash
+make            # list targets
+make all        # both platforms
+make linux      # dist/linux/
+make windows    # dist/windows/
+```
+
+Linux binaries need glibc 2.36 or newer.
+
 macOS `.app` (always rebuilds both binaries, includes the MCP server):
 
 ```bash
