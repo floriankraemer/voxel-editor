@@ -1,5 +1,5 @@
 use super::*;
-use crate::editor::Editor;
+use crate::editor::{Editor, HoverCell};
 use egui::{Modifiers, PointerButton, Pos2};
 use egui_kittest::kittest::Queryable;
 use egui_kittest::Harness;
@@ -97,6 +97,24 @@ fn mode_buttons_line_up_with_the_other_toolbar_buttons() {
 
     assert_eq!(centre("Model"), centre("Save"));
     assert_eq!(centre("World"), centre("Frame"));
+}
+
+#[test]
+fn every_character_of_the_cursor_badge_has_a_glyph() {
+    let (_dir, harness) = app();
+    let font = egui::FontId::proportional(13.0);
+    for (erase, from_solid) in [(true, true), (false, true), (false, false)] {
+        let text = viewport_panel::badge_text(HoverCell {
+            cell: voxel_core::IVec3::new(-1, 2, 3),
+            erase,
+            from_solid,
+        });
+        let missing: Vec<char> = text
+            .chars()
+            .filter(|c| !harness.ctx.fonts(|f| f.has_glyph(&font, *c)))
+            .collect();
+        assert!(missing.is_empty(), "{missing:?} in {text}");
+    }
 }
 
 #[test]

@@ -120,14 +120,14 @@ fn summary(painter: &egui::Painter, editor: &Editor, rect: egui::Rect) {
     );
 }
 
-fn badge_text(hover: HoverCell) -> String {
+pub(super) fn badge_text(hover: HoverCell) -> String {
     let tag = match (hover.erase, hover.from_solid) {
         (true, _) => "ERASE",
         (false, true) => "PLACE",
         (false, false) => "PLACE · far",
     };
     let c = hover.cell;
-    format!("{tag}  →  {}, {}, {}   (snap)", c.x, c.y, c.z)
+    format!("{tag}  ·  {}, {}, {}   (snap)", c.x, c.y, c.z)
 }
 
 fn badge(painter: &egui::Painter, hover: HoverCell, rect: egui::Rect) {
