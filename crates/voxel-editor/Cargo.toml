@@ -22,3 +22,7 @@ rfd = "0.15"
 voxel_core.workspace = true
 voxel_vox.workspace = true
 voxel_export.workspace = true
+
+[dev-dependencies]
+egui_kittest = "0.32"
+tempfile = "3"

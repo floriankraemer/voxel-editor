@@ -39,3 +39,7 @@ pub const ACCENT_DIM: Color32 = Color32::from_rgb(40, 120, 112);
 pub const DANGER: Color32 = Color32::from_rgb(220, 90, 90);
 pub const MUTED: Color32 = Color32::from_rgb(130, 138, 150);
 pub const PANEL_BG: Color32 = Color32::from_rgb(28, 31, 36);
+pub const BUTTON_BG: Color32 = Color32::from_rgb(40, 44, 52);
+pub const DANGER_BG: Color32 = Color32::from_rgb(60, 36, 36);
+pub const STATUS_BG: Color32 = Color32::from_rgb(18, 20, 24);
+pub const VIEWPORT_BG: Color32 = Color32::from_rgb(14, 15, 17);

@@ -3,27 +3,53 @@
 //! Empty volume fallback uses the *far* cell along the ray inside the bounds.
 
 use glam::Vec3;
-use voxel_core::{IVec3, MvRotation, NodeId, VoxelModel, WorldInstance};
+use voxel_core::{IVec3, ModelId, MvRotation, NodeId, VoxelModel, WorldInstance};
+
+const MAX_STEPS: usize = 1024;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Hit {
     /// Solid voxel under the cursor (or far empty cell when no solid).
-    pub x: i32,
-    pub y: i32,
-    pub z: i32,
+    pub cell: IVec3,
     /// Adjacent empty cell for placement (toward camera / previous along ray).
-    pub place_x: i32,
-    pub place_y: i32,
-    pub place_z: i32,
+    pub place: IVec3,
     /// Ray parameter at hit (world-comparable after instance transform).
     pub t: f32,
     pub from_solid: bool,
     pub transform_id: Option<NodeId>,
-    pub model_id: Option<usize>,
+    pub model_id: Option<ModelId>,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Ray {
+    origin: Vec3,
+    dir: Vec3,
+    max_dist: f32,
+}
+
+impl Ray {
+    fn new(origin: Vec3, dir: Vec3, max_dist: f32) -> Option<Self> {
+        let dir = dir.normalize_or_zero();
+        (dir.length_squared() >= 1e-8).then_some(Self {
+            origin,
+            dir,
+            max_dist,
+        })
+    }
+
+    /// The same ray seen from inside a placed object.
+    fn into_local(self, t: IVec3, r: MvRotation) -> Self {
+        let offset = self.origin - Vec3::from(t.to_f32());
+        Self {
+            origin: r.inverse_rotate(offset.to_array()).into(),
+            dir: Vec3::from(r.inverse_rotate(self.dir.to_array())).normalize_or_zero(),
+            max_dist: self.max_dist,
+        }
+    }
 }
 
 pub fn raycast(model: &VoxelModel, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<Hit> {
-    raycast_model(model, origin, dir, max_dist, None, None)
+    cast(model, Ray::new(origin, dir, max_dist)?)
 }
 
 pub fn raycast_world(
@@ -33,321 +59,268 @@ pub fn raycast_world(
     dir: Vec3,
     max_dist: f32,
 ) -> Option<Hit> {
-    let dir = dir.normalize_or_zero();
-    if dir.length_squared() < 1e-8 {
-        return None;
-    }
-    let mut best: Option<Hit> = None;
-    for inst in instances.iter().filter(|i| !i.hidden) {
-        let Some(model) = models.get(inst.model_id) else {
-            continue;
-        };
-        let local_origin = world_point_to_local(origin, inst.translation, inst.rotation);
-        let local_dir = rotate_dir(dir, inst.rotation, true);
-        if let Some(mut hit) = raycast_model(
-            model,
-            local_origin,
-            local_dir,
-            max_dist,
-            Some(inst.transform_id),
-            Some(inst.model_id),
-        ) {
-            // Convert local t to approximate world distance along the view ray.
-            let world_hit = local_to_world_f(
-                Vec3::new(hit.x as f32 + 0.5, hit.y as f32 + 0.5, hit.z as f32 + 0.5),
-                inst.translation,
-                inst.rotation,
-            );
-            hit.t = (world_hit - origin).dot(dir).max(0.0);
-            hit.transform_id = Some(inst.transform_id);
-            hit.model_id = Some(inst.model_id);
-
-            let take = match &best {
-                None => true,
-                // Prefer any solid over empty-volume fallback; among same kind, nearest along ray.
-                Some(b) => match (hit.from_solid, b.from_solid) {
-                    (true, false) => true,
-                    (false, true) => false,
-                    _ => hit.t < b.t,
-                },
-            };
-            if take {
-                best = Some(hit);
-            }
-        }
-    }
-    best
+    let ray = Ray::new(origin, dir, max_dist)?;
+    instances
+        .iter()
+        .filter(|i| !i.hidden)
+        .filter_map(|i| hit_instance(i, models.get(i.model_id)?, ray))
+        .reduce(|best, hit| if beats(&hit, &best) { hit } else { best })
 }
 
-fn local_to_world_f(local: Vec3, t: IVec3, r: MvRotation) -> Vec3 {
-    let m = r.to_matrix();
-    let rx = m[0][0] as f32 * local.x + m[0][1] as f32 * local.y + m[0][2] as f32 * local.z;
-    let ry = m[1][0] as f32 * local.x + m[1][1] as f32 * local.y + m[1][2] as f32 * local.z;
-    let rz = m[2][0] as f32 * local.x + m[2][1] as f32 * local.y + m[2][2] as f32 * local.z;
-    Vec3::new(rx + t.x as f32, ry + t.y as f32, rz + t.z as f32)
+/// Any solid beats the empty-volume fallback; among the same kind, the nearest wins.
+fn beats(hit: &Hit, other: &Hit) -> bool {
+    if hit.from_solid != other.from_solid {
+        return hit.from_solid;
+    }
+    hit.t < other.t
 }
 
-fn world_point_to_local(world: Vec3, t: IVec3, r: MvRotation) -> Vec3 {
-    let p = Vec3::new(
-        world.x - t.x as f32,
-        world.y - t.y as f32,
-        world.z - t.z as f32,
-    );
-    let m = r.to_matrix();
-    Vec3::new(
-        m[0][0] as f32 * p.x + m[1][0] as f32 * p.y + m[2][0] as f32 * p.z,
-        m[0][1] as f32 * p.x + m[1][1] as f32 * p.y + m[2][1] as f32 * p.z,
-        m[0][2] as f32 * p.x + m[1][2] as f32 * p.y + m[2][2] as f32 * p.z,
-    )
-}
-
-fn rotate_dir(dir: Vec3, r: MvRotation, inverse: bool) -> Vec3 {
-    let m = r.to_matrix();
-    if inverse {
-        Vec3::new(
-            m[0][0] as f32 * dir.x + m[1][0] as f32 * dir.y + m[2][0] as f32 * dir.z,
-            m[0][1] as f32 * dir.x + m[1][1] as f32 * dir.y + m[2][1] as f32 * dir.z,
-            m[0][2] as f32 * dir.x + m[1][2] as f32 * dir.y + m[2][2] as f32 * dir.z,
-        )
-        .normalize_or_zero()
-    } else {
-        Vec3::new(
-            m[0][0] as f32 * dir.x + m[0][1] as f32 * dir.y + m[0][2] as f32 * dir.z,
-            m[1][0] as f32 * dir.x + m[1][1] as f32 * dir.y + m[1][2] as f32 * dir.z,
-            m[2][0] as f32 * dir.x + m[2][1] as f32 * dir.y + m[2][2] as f32 * dir.z,
-        )
-        .normalize_or_zero()
-    }
-}
-
-fn raycast_model(
-    model: &VoxelModel,
-    origin: Vec3,
-    dir: Vec3,
-    max_dist: f32,
-    transform_id: Option<NodeId>,
-    model_id: Option<usize>,
-) -> Option<Hit> {
-    let dir = dir.normalize_or_zero();
-    if dir.length_squared() < 1e-8 {
-        return None;
-    }
-
-    if let Some(mut hit) = raycast_voxels(model, origin, dir, max_dist) {
-        hit.transform_id = transform_id;
-        hit.model_id = model_id;
-        return Some(hit);
-    }
-
-    let mut hit = raycast_far_volume(model, origin, dir, max_dist)?;
-    hit.transform_id = transform_id;
-    hit.model_id = model_id;
+fn hit_instance(instance: &WorldInstance, model: &VoxelModel, ray: Ray) -> Option<Hit> {
+    let mut hit = cast(
+        model,
+        ray.into_local(instance.translation, instance.rotation),
+    )?;
+    // Convert local t to approximate world distance along the view ray.
+    let centre = hit.cell.to_f32().map(|c| c + 0.5);
+    let world =
+        Vec3::from(instance.rotation.rotate(centre)) + Vec3::from(instance.translation.to_f32());
+    hit.t = (world - ray.origin).dot(ray.dir).max(0.0);
+    hit.transform_id = Some(instance.transform_id);
+    hit.model_id = Some(instance.model_id);
     Some(hit)
 }
 
-/// First solid entered from empty/outside along the ray (skips solids at ray origin).
-fn raycast_voxels(model: &VoxelModel, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<Hit> {
+fn cast(model: &VoxelModel, ray: Ray) -> Option<Hit> {
+    let (enter, exit) = volume_span(model, ray)?;
+    first_surface(model, ray, enter).or_else(|| far_cell(model, ray, enter, exit))
+}
+
+fn hit_at(cell: IVec3, place: IVec3, t: f32, from_solid: bool) -> Hit {
+    Hit {
+        cell,
+        place,
+        t,
+        from_solid,
+        transform_id: None,
+        model_id: None,
+    }
+}
+
+fn floor(p: Vec3) -> IVec3 {
+    IVec3::new(p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32)
+}
+
+fn is_solid(model: &VoxelModel, c: IVec3) -> bool {
+    model.get_or_empty(c.x, c.y, c.z) != 0
+}
+
+/// Beyond the margin around the volume there is nothing left to hit.
+fn far_outside(model: &VoxelModel, c: IVec3) -> bool {
     let (sx, sy, sz) = model.size();
-    let max = Vec3::new(sx as f32, sy as f32, sz as f32);
-    let (t_enter, _) = ray_aabb(origin, dir, Vec3::ZERO, max)?;
+    let outside = |v: i32, size: u32| v < -2 || v > size as i32 + 1;
+    outside(c.x, sx) || outside(c.y, sy) || outside(c.z, sz)
+}
+
+/// First solid entered from empty/outside along the ray (skips solids at ray origin).
+fn first_surface(model: &VoxelModel, ray: Ray, enter: f32) -> Option<Hit> {
     // March from just outside the entry face: the camera is usually far from the volume.
-    let t_start = (t_enter - 1e-3).max(0.0);
-    let origin = origin + dir * t_start;
-    let max_dist = max_dist - t_start;
-    let mut t = 0.0_f32;
+    let start = (enter - 1e-3).max(0.0);
+    let mut dda = Dda::new(ray.origin + ray.dir * start, ray.dir);
+    let mut previous = dda.cell;
+    // Starting inside a solid, ignore it until the ray leaves, so hover isn't stuck.
+    let mut seen_empty = !is_solid(model, dda.cell);
 
-    let mut x = origin.x.floor() as i32;
-    let mut y = origin.y.floor() as i32;
-    let mut z = origin.z.floor() as i32;
-
-    let step_x = if dir.x >= 0.0 { 1 } else { -1 };
-    let step_y = if dir.y >= 0.0 { 1 } else { -1 };
-    let step_z = if dir.z >= 0.0 { 1 } else { -1 };
-
-    let t_delta_x = inv_delta(dir.x);
-    let t_delta_y = inv_delta(dir.y);
-    let t_delta_z = inv_delta(dir.z);
-
-    let mut t_max_x = initial_t_max(origin.x, dir.x, x);
-    let mut t_max_y = initial_t_max(origin.y, dir.y, y);
-    let mut t_max_z = initial_t_max(origin.z, dir.z, z);
-
-    let mut prev = (x, y, z);
-    // If we start inside a solid, ignore until we leave solids so hover isn't stuck on the near blob.
-    let mut seen_empty = !in_bounds(sx, sy, sz, x, y, z) || model.get_or_empty(x, y, z) == 0;
-
-    for _ in 0..1024 {
-        if t > max_dist {
-            break;
+    for _ in 0..MAX_STEPS {
+        let t = start + dda.t;
+        if t > ray.max_dist || (far_outside(model, dda.cell) && dda.t > 0.01) {
+            return None;
         }
-
-        let inside = in_bounds(sx, sy, sz, x, y, z);
-        if inside {
-            let solid = model.get_or_empty(x, y, z) != 0;
-            if solid {
-                if seen_empty {
-                    // Entered a solid from empty / outside — this is the surface under the cursor.
-                    return Some(Hit {
-                        x,
-                        y,
-                        z,
-                        place_x: prev.0,
-                        place_y: prev.1,
-                        place_z: prev.2,
-                        t: t_start + t,
-                        from_solid: true,
-                        transform_id: None,
-                        model_id: None,
-                    });
-                }
-            } else {
-                seen_empty = true;
-            }
-        } else {
-            seen_empty = true;
-            if (x < -2
-                || y < -2
-                || z < -2
-                || x > sx as i32 + 1
-                || y > sy as i32 + 1
-                || z > sz as i32 + 1)
-                && t > 0.01
-            {
-                break;
-            }
+        let solid = is_solid(model, dda.cell);
+        if solid && seen_empty {
+            return Some(hit_at(dda.cell, previous, t, true));
         }
-
-        prev = (x, y, z);
-        if t_max_x < t_max_y {
-            if t_max_x < t_max_z {
-                t = t_max_x;
-                t_max_x += t_delta_x;
-                x += step_x;
-            } else {
-                t = t_max_z;
-                t_max_z += t_delta_z;
-                z += step_z;
-            }
-        } else if t_max_y < t_max_z {
-            t = t_max_y;
-            t_max_y += t_delta_y;
-            y += step_y;
-        } else {
-            t = t_max_z;
-            t_max_z += t_delta_z;
-            z += step_z;
-        }
+        seen_empty |= !solid;
+        previous = dda.cell;
+        dda.advance();
     }
     None
 }
 
 /// No solid along ray: place on the *farthest* empty cell still inside the volume.
-fn raycast_far_volume(model: &VoxelModel, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<Hit> {
-    let (sx, sy, sz) = model.size();
-    let min = Vec3::ZERO;
-    let max = Vec3::new(sx as f32, sy as f32, sz as f32);
-
-    let (t_enter, t_exit) = ray_aabb(origin, dir, min, max)?;
-    // Use far side of the volume (clamp to max_dist).
-    let t_hit = t_exit.min(max_dist);
-    if t_hit < 0.0 || t_enter > max_dist {
+fn far_cell(model: &VoxelModel, ray: Ray, enter: f32, exit: f32) -> Option<Hit> {
+    let end = exit.min(ray.max_dist);
+    if end < 0.0 || enter > ray.max_dist {
         return None;
     }
     // Step slightly back from the exit face so we stay inside.
-    let t_inside = (t_hit - 1e-3).max(t_enter + 1e-3);
-    let p = origin + dir * t_inside;
-    let x = p.x.floor() as i32;
-    let y = p.y.floor() as i32;
-    let z = p.z.floor() as i32;
-    if !in_bounds(sx, sy, sz, x, y, z) {
-        return None;
+    let t = (end - 1e-3).max(enter + 1e-3);
+    let cell = floor(ray.origin + ray.dir * t);
+    model
+        .in_bounds(cell.x, cell.y, cell.z)
+        .then(|| hit_at(cell, cell, t, false))
+}
+
+/// Walks the grid one cell boundary at a time.
+struct Dda {
+    cell: IVec3,
+    step: [i32; 3],
+    next: Vec3,
+    delta: Vec3,
+    t: f32,
+}
+
+impl Dda {
+    fn new(origin: Vec3, dir: Vec3) -> Self {
+        let cell = floor(origin);
+        let corner = [cell.x, cell.y, cell.z];
+        Self {
+            cell,
+            step: dir.to_array().map(|d| if d >= 0.0 { 1 } else { -1 }),
+            next: Vec3::from(std::array::from_fn(|i| {
+                first_boundary(origin[i], dir[i], corner[i])
+            })),
+            delta: Vec3::from(dir.to_array().map(boundary_spacing)),
+            t: 0.0,
+        }
     }
-    Some(Hit {
-        x,
-        y,
-        z,
-        place_x: x,
-        place_y: y,
-        place_z: z,
-        t: t_inside,
-        from_solid: false,
-        transform_id: None,
-        model_id: None,
-    })
+
+    fn advance(&mut self) {
+        let axis = self.nearest_axis();
+        self.t = self.next[axis];
+        self.next[axis] += self.delta[axis];
+        let mut cell = [self.cell.x, self.cell.y, self.cell.z];
+        cell[axis] += self.step[axis];
+        self.cell = IVec3::new(cell[0], cell[1], cell[2]);
+    }
+
+    fn nearest_axis(&self) -> usize {
+        let Vec3 { x, y, z } = self.next;
+        if x < y && x < z {
+            return 0;
+        }
+        if x >= y && y < z {
+            return 1;
+        }
+        2
+    }
 }
 
-fn in_bounds(sx: u32, sy: u32, sz: u32, x: i32, y: i32, z: i32) -> bool {
-    x >= 0 && y >= 0 && z >= 0 && x < sx as i32 && y < sy as i32 && z < sz as i32
-}
-
-fn inv_delta(d: f32) -> f32 {
+fn boundary_spacing(d: f32) -> f32 {
     if d.abs() < 1e-8 {
-        f32::INFINITY
-    } else {
-        (1.0 / d).abs()
+        return f32::INFINITY;
     }
+    (1.0 / d).abs()
 }
 
-fn initial_t_max(o: f32, d: f32, cell: i32) -> f32 {
+fn first_boundary(origin: f32, d: f32, cell: i32) -> f32 {
     if d.abs() < 1e-8 {
-        f32::INFINITY
-    } else {
-        let next = if d > 0.0 {
-            cell as f32 + 1.0
-        } else {
-            cell as f32
-        };
-        (next - o) / d
+        return f32::INFINITY;
     }
+    let boundary = if d > 0.0 { cell + 1 } else { cell };
+    (boundary as f32 - origin) / d
+}
+
+/// Where the ray enters and leaves the volume's bounding box.
+fn volume_span(model: &VoxelModel, ray: Ray) -> Option<(f32, f32)> {
+    let (sx, sy, sz) = model.size();
+    let size = [sx as f32, sy as f32, sz as f32];
+    let mut span = (f32::NEG_INFINITY, f32::INFINITY);
+    for (axis, max) in size.into_iter().enumerate() {
+        let (near, far) = slab(ray.origin[axis], ray.dir[axis], max)?;
+        span = (span.0.max(near), span.1.min(far));
+    }
+    // A ray starting inside enters at 0.
+    let enter = span.0.max(0.0);
+    (span.0 <= span.1 && span.1 >= enter).then_some((enter, span.1))
+}
+
+/// The ray parameters between the planes 0 and `max` of one axis.
+fn slab(origin: f32, d: f32, max: f32) -> Option<(f32, f32)> {
+    if d.abs() < 1e-8 {
+        let inside = (0.0..=max).contains(&origin);
+        return inside.then_some((f32::NEG_INFINITY, f32::INFINITY));
+    }
+    let (a, b) = (-origin / d, (max - origin) / d);
+    Some((a.min(b), a.max(b)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use voxel_core::Project;
+
+    fn single_voxel() -> VoxelModel {
+        let mut model = VoxelModel::new(8, 8, 8).unwrap();
+        model.set(4, 4, 4, 1).unwrap();
+        model
+    }
+
+    fn down_from(x: f32, y: f32, z: f32) -> Option<Hit> {
+        raycast(&single_voxel(), Vec3::new(x, y, z), Vec3::NEG_Z, 500.0)
+    }
 
     #[test]
     fn hits_the_near_surface_from_a_camera_far_outside_the_volume() {
-        let mut model = VoxelModel::new(8, 8, 8).unwrap();
-        model.set(4, 4, 4, 1).unwrap();
-
-        let hit = raycast(&model, Vec3::new(4.5, 4.5, 100.0), Vec3::NEG_Z, 500.0).unwrap();
+        let hit = down_from(4.5, 4.5, 100.0).unwrap();
 
         assert!(hit.from_solid);
-        assert_eq!((hit.x, hit.y, hit.z), (4, 4, 4));
-        assert_eq!((hit.place_x, hit.place_y, hit.place_z), (4, 4, 5));
+        assert_eq!(hit.cell, IVec3::new(4, 4, 4));
+        assert_eq!(hit.place, IVec3::new(4, 4, 5));
         assert!((hit.t - 95.0).abs() < 0.01, "t = {}", hit.t);
     }
-}
 
-fn ray_aabb(origin: Vec3, dir: Vec3, min: Vec3, max: Vec3) -> Option<(f32, f32)> {
-    let mut tmin = f32::NEG_INFINITY;
-    let mut tmax = f32::INFINITY;
-    for i in 0..3 {
-        let o = origin[i];
-        let d = dir[i];
-        let mn = min[i];
-        let mx = max[i];
-        if d.abs() < 1e-8 {
-            if o < mn || o > mx {
-                return None;
-            }
-        } else {
-            let mut t1 = (mn - o) / d;
-            let mut t2 = (mx - o) / d;
-            if t1 > t2 {
-                std::mem::swap(&mut t1, &mut t2);
-            }
-            tmin = tmin.max(t1);
-            tmax = tmax.min(t2);
-            if tmin > tmax {
-                return None;
-            }
-        }
+    #[test]
+    fn side_faces_report_the_neighbour_on_that_side() {
+        let from = Vec3::new(-20.0, 4.5, 4.5);
+
+        let hit = raycast(&single_voxel(), from, Vec3::X, 500.0).unwrap();
+
+        assert_eq!(hit.place, IVec3::new(3, 4, 4));
     }
-    // Ray starts inside: t_enter = 0
-    let t_enter = tmin.max(0.0);
-    if tmax < t_enter {
-        return None;
+
+    #[test]
+    fn an_empty_column_falls_back_to_the_far_cell() {
+        let hit = down_from(1.5, 1.5, 100.0).unwrap();
+
+        assert!(!hit.from_solid);
+        assert_eq!(hit.cell, IVec3::new(1, 1, 0));
+        assert_eq!(hit.place, hit.cell);
     }
-    Some((t_enter, tmax))
+
+    #[test]
+    fn a_ray_starting_inside_a_solid_looks_past_it() {
+        let hit = down_from(4.5, 4.5, 4.5).unwrap();
+
+        assert!(!hit.from_solid);
+        assert_eq!(hit.cell, IVec3::new(4, 4, 0));
+    }
+
+    #[test]
+    fn misses_and_degenerate_rays_find_nothing() {
+        let model = single_voxel();
+
+        assert!(down_from(20.0, 20.0, 100.0).is_none());
+        assert!(raycast(&model, Vec3::ZERO, Vec3::ZERO, 10.0).is_none());
+        assert!(raycast(&model, Vec3::new(4.5, 4.5, 100.0), Vec3::NEG_Z, 10.0).is_none());
+        assert!(raycast(&model, Vec3::new(4.5, 4.5, 100.0), Vec3::Z, 500.0).is_none());
+    }
+
+    #[test]
+    fn the_nearest_visible_object_wins_in_the_world() {
+        let project = Project::new(8).unwrap();
+        project.set_voxel(4, 4, 4, 1).unwrap();
+        let above = project
+            .duplicate_active_object("above", IVec3::new(0, 0, 20))
+            .unwrap();
+        let cast = |project: &Project| {
+            let snap = project.snapshot();
+            let origin = Vec3::new(4.5, 4.5, 100.0);
+            let instances = snap.scene.collect_instances();
+            raycast_world(&instances, &snap.scene.models, origin, Vec3::NEG_Z, 500.0).unwrap()
+        };
+
+        assert_eq!(cast(&project).transform_id, Some(above));
+        project.with_inner_mut(|p| p.scene.set_hidden(above, true));
+        assert_eq!(cast(&project).model_id, Some(0));
+    }
 }
