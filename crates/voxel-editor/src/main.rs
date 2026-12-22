@@ -1,5 +1,7 @@
 //! Cross-platform voxel editor — polished Model/World UI + draw UX.
 
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod camera;
 mod mesh;
 mod raycast;
@@ -24,14 +26,10 @@ fn load_app_icon() -> egui::IconData {
     eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).expect("app icon png")
 }
 
-fn home_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(PathBuf::from)
-}
-
 /// Shared with Cursor MCP (`--project`). Always absolute so a Finder-launched
 /// `.app` (cwd `/`) never tries to open `/project.vox`.
 fn default_project_path() -> PathBuf {
-    let dir = home_dir()
+    let dir = std::env::home_dir()
         .unwrap_or_else(|| PathBuf::from("."))
         .join("Documents")
         .join("n2d98 Voxel Editor");
