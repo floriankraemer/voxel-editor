@@ -132,6 +132,6 @@ mod tests {
         assert_eq!(s2.models.len(), 2);
         assert_eq!(s2.model(1).unwrap().get(1, 1, 1).unwrap(), 3);
         let objs = s2.list_objects();
-        assert!(objs.len() >= 1);
+        assert!(!objs.is_empty());
     }
 }

@@ -55,12 +55,11 @@ impl MvRotation {
     pub fn from_matrix(m: [[i32; 3]; 3]) -> Self {
         // Find non-zero columns for first two rows
         let col = |row: usize| -> (usize, i32) {
-            for c in 0..3 {
-                if m[row][c] != 0 {
-                    return (c, m[row][c].signum());
-                }
-            }
-            (0, 1)
+            m[row]
+                .iter()
+                .enumerate()
+                .find(|(_, &v)| v != 0)
+                .map_or((0, 1), |(c, &v)| (c, v.signum()))
         };
         let (c0, s0) = col(0);
         let (c1, s1) = col(1);
@@ -139,6 +138,16 @@ impl SceneNode {
     }
 }
 
+/// What a scene node passes down to its children while flattening.
+#[derive(Clone, Copy)]
+struct Inherited<'a> {
+    translation: IVec3,
+    rotation: MvRotation,
+    hidden: bool,
+    owner: NodeId,
+    name: &'a str,
+}
+
 /// Flattened drawable instance in world space.
 #[derive(Debug, Clone)]
 pub struct WorldInstance {
@@ -213,65 +222,48 @@ impl Scene {
     /// Flatten scene into drawable instances (world editor view).
     pub fn collect_instances(&self) -> Vec<WorldInstance> {
         let mut out = Vec::new();
-        self.walk_named(
-            self.root,
-            IVec3::new(0, 0, 0),
-            MvRotation::IDENTITY,
-            false,
-            0,
-            "",
-            &mut out,
-        );
+        let origin = Inherited {
+            translation: IVec3::new(0, 0, 0),
+            rotation: MvRotation::IDENTITY,
+            hidden: false,
+            owner: 0,
+            name: "",
+        };
+        self.walk_named(self.root, origin, &mut out);
         out
     }
 
-    fn walk_named(
-        &self,
-        node_id: NodeId,
-        parent_t: IVec3,
-        parent_r: MvRotation,
-        parent_hidden: bool,
-        owner_trn: NodeId,
-        owner_name: &str,
-        out: &mut Vec<WorldInstance>,
-    ) {
+    fn walk_named(&self, node_id: NodeId, parent: Inherited<'_>, out: &mut Vec<WorldInstance>) {
         let Some(node) = self.nodes.get(&node_id) else {
             return;
         };
         match node {
             SceneNode::Transform(trn) => {
-                let hidden = parent_hidden || trn.hidden;
-                let composed_t = {
-                    let lt = parent_r.rotate_vec(trn.translation);
-                    IVec3::new(parent_t.x + lt.x, parent_t.y + lt.y, parent_t.z + lt.z)
+                let lt = parent.rotation.rotate_vec(trn.translation);
+                let t = parent.translation;
+                let child = Inherited {
+                    translation: IVec3::new(t.x + lt.x, t.y + lt.y, t.z + lt.z),
+                    rotation: compose_rotation(parent.rotation, trn.rotation),
+                    hidden: parent.hidden || trn.hidden,
+                    owner: trn.id,
+                    name: &trn.name,
                 };
-                let composed_r = compose_rotation(parent_r, trn.rotation);
-                self.walk_named(
-                    trn.child, composed_t, composed_r, hidden, trn.id, &trn.name, out,
-                );
+                self.walk_named(trn.child, child, out);
             }
             SceneNode::Group(grp) => {
                 for &child in &grp.children {
-                    self.walk_named(
-                        child,
-                        parent_t,
-                        parent_r,
-                        parent_hidden,
-                        owner_trn,
-                        owner_name,
-                        out,
-                    );
+                    self.walk_named(child, parent, out);
                 }
             }
             SceneNode::Shape(shp) => {
                 for &mid in &shp.model_ids {
                     out.push(WorldInstance {
-                        transform_id: owner_trn,
+                        transform_id: parent.owner,
                         model_id: mid,
-                        name: owner_name.to_string(),
-                        translation: parent_t,
-                        rotation: parent_r,
-                        hidden: parent_hidden,
+                        name: parent.name.to_string(),
+                        translation: parent.translation,
+                        rotation: parent.rotation,
+                        hidden: parent.hidden,
                     });
                 }
             }
@@ -465,4 +457,33 @@ pub fn world_to_local(world: IVec3, translation: IVec3, rotation: MvRotation) ->
         mt[1][0] * p.x + mt[1][1] * p.y + mt[1][2] * p.z,
         mt[2][0] * p.x + mt[2][1] * p.y + mt[2][2] * p.z,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Project;
+
+    #[test]
+    fn rotation_survives_matrix_round_trip() {
+        let quarter_turn_z = [[0, -1, 0], [1, 0, 0], [0, 0, 1]];
+        assert_eq!(
+            MvRotation::from_matrix(quarter_turn_z).to_matrix(),
+            quarter_turn_z
+        );
+    }
+
+    #[test]
+    fn flattened_instances_inherit_their_transform() {
+        let project = Project::new(32).unwrap();
+        project
+            .duplicate_active_object("copy", IVec3::new(40, 0, 0))
+            .unwrap();
+
+        let instances = project.instances();
+
+        let copy = instances.iter().find(|i| i.name == "copy").unwrap();
+        assert_eq!(instances.len(), 2);
+        assert_eq!((copy.translation.x, copy.translation.y), (40, 0));
+    }
 }

@@ -40,7 +40,10 @@ impl MeshData {
     }
 }
 
-const FACES: [([f32; 3], [[f32; 3]; 4], (i32, i32, i32)); 6] = [
+/// Normal, quad corners, neighbour offset that hides the face.
+type Face = ([f32; 3], [[f32; 3]; 4], (i32, i32, i32));
+
+const FACES: [Face; 6] = [
     (
         [1.0, 0.0, 0.0],
         [

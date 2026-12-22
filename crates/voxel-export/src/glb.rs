@@ -91,7 +91,7 @@ pub fn write_glb(meshes: &[CpuMesh]) -> Result<Vec<u8>> {
 }
 
 fn align4(buf: &mut Vec<u8>) -> usize {
-    while buf.len() % 4 != 0 {
+    while !buf.len().is_multiple_of(4) {
         buf.push(0);
     }
     buf.len()
@@ -197,11 +197,11 @@ fn push_indices(
 
 fn pack_glb(root: &Value, bin: &[u8]) -> Result<Vec<u8>> {
     let mut json_bytes = serde_json::to_vec(root).map_err(|e| ExportError::Msg(e.to_string()))?;
-    while json_bytes.len() % 4 != 0 {
+    while !json_bytes.len().is_multiple_of(4) {
         json_bytes.push(b' ');
     }
     let mut bin_bytes = bin.to_vec();
-    while bin_bytes.len() % 4 != 0 {
+    while !bin_bytes.len().is_multiple_of(4) {
         bin_bytes.push(0);
     }
 

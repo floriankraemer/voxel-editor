@@ -3673,7 +3673,6 @@ dependencies = [
 name = "voxel_editor"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "eframe",
  "egui",
  "egui_glow",
