@@ -118,6 +118,18 @@ fn every_character_of_the_cursor_badge_has_a_glyph() {
 }
 
 #[test]
+fn the_palette_ends_on_a_whole_row() {
+    let height = tool_panel::palette_height(200.0, EditMode::Model);
+
+    assert_eq!(height, 7.0 * 21.0 - 3.0);
+    assert_eq!(
+        tool_panel::palette_height(2000.0, EditMode::World),
+        12.0 * 21.0 - 3.0
+    );
+    assert!(tool_panel::palette_height(800.0, EditMode::Model) > 22.0 * 21.0);
+}
+
+#[test]
 fn file_buttons_open_save_reload_and_export() {
     let (dir, mut harness) = app();
 

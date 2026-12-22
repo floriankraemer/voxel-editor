@@ -6,6 +6,23 @@ use crate::theme;
 use eframe::egui;
 use voxel_core::{EditMode, ObjectSummary};
 
+/// Vertical distance between palette rows, and the gap included in it.
+const ROW_PITCH: f32 = 21.0;
+const ROW_GAP: f32 = 3.0;
+/// Rows the palette keeps in the world editor, to leave room for the objects.
+const WORLD_ROWS: f32 = 12.0;
+/// Space below the palette for the "Clear model" button.
+const BELOW_PALETTE: f32 = 44.0;
+
+/// A whole number of swatch rows, so that none is cut in half.
+pub(super) fn palette_height(available: f32, mode: EditMode) -> f32 {
+    let mut rows = ((available - BELOW_PALETTE + ROW_GAP) / ROW_PITCH).floor();
+    if mode == EditMode::World {
+        rows = rows.min(WORLD_ROWS);
+    }
+    rows.max(3.0) * ROW_PITCH - ROW_GAP
+}
+
 pub fn show(ctx: &egui::Context, editor: &mut Editor) {
     let outline = egui::Stroke::new(1.0_f32, theme::BUTTON_BG);
     egui::SidePanel::left("tools")
@@ -47,8 +64,9 @@ fn palette(ui: &mut egui::Ui, editor: &mut Editor) {
         );
     });
     ui.add_space(6.0);
+    let height = palette_height(ui.available_height(), editor.mode());
     egui::ScrollArea::vertical()
-        .max_height(220.0)
+        .max_height(height)
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(3.0, 3.0);
