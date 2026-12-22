@@ -46,12 +46,16 @@ Needs only Docker with BuildKit and `make`; no local Rust toolchain.
 
 ```bash
 make            # list targets
+make check      # format, lint, test and coverage gates
 make all        # both platforms
 make linux      # dist/linux/
 make windows    # dist/windows/
 ```
 
 Linux binaries need glibc 2.36 or newer.
+
+`make check` is what CI runs.
+It fails on unformatted code, on any clippy warning, on functions over the size and complexity limits in `clippy.toml`, and below 85 % line coverage.
 
 macOS `.app` (always rebuilds both binaries, includes the MCP server):
 

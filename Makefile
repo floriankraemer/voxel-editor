@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help all linux windows clean
+.PHONY: help all check linux windows clean
 
 help: ## Show this help
 	@printf '\n\033[1mUsage:\033[0m make \033[36m<target>\033[0m\n\n'
@@ -7,6 +7,7 @@ help: ## Show this help
 	@printf '\n'
 
 all: linux windows ## Build Linux and Windows binaries
+check: ## Run format, lint, test and coverage gates
 linux: ## Build Linux x86_64 binaries into dist/linux
 windows: ## Build Windows x86_64 binaries into dist/windows
 
@@ -16,6 +17,9 @@ windows: EXE := .exe
 
 linux windows:
 	docker buildx build --build-arg TRIPLE=$(TRIPLE) --build-arg EXE=$(EXE) --output type=local,dest=dist/$@ .
+
+check:
+	docker buildx build --target check --progress plain --output type=cacheonly .
 
 clean: ## Remove dist/linux and dist/windows
 	rm -rf dist/linux dist/windows
