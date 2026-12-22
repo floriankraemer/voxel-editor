@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use voxel_core::{ColorRgba, Palette, Project, Scene, VoxelModel};
 
 mod dict;
+mod nodes;
 mod reader;
 mod writer;
 
@@ -44,10 +45,7 @@ pub fn save_path(project: &Project, path: impl AsRef<Path>) -> Result<()> {
     let bytes = write_vox_scene(&snap.scene, &snap.palette)?;
     let tmp = sibling_temp(path);
     std::fs::write(&tmp, &bytes)?;
-    #[cfg(windows)]
-    if path.exists() {
-        std::fs::remove_file(path)?;
-    }
+    // `rename` replaces the target on every platform, so the old file survives a failure.
     std::fs::rename(&tmp, path)?;
     Ok(())
 }
@@ -79,20 +77,13 @@ pub fn write_vox(model: &VoxelModel, palette: &Palette) -> Result<Vec<u8>> {
     write_vox_scene(&Scene::from_single_model(model.clone()), palette)
 }
 
-pub fn default_palette_from_bytes(rgba_chunk: &[u8]) -> Result<Palette> {
+pub fn palette_from_bytes(rgba_chunk: &[u8]) -> Result<Palette> {
     if rgba_chunk.len() < 256 * 4 {
         return Err(VoxError::BadChunk("RGBA"));
     }
     let mut palette = Palette::magicavoxel_default();
-    for i in 0..255 {
-        let o = i * 4;
-        let color = ColorRgba::new(
-            rgba_chunk[o],
-            rgba_chunk[o + 1],
-            rgba_chunk[o + 2],
-            rgba_chunk[o + 3],
-        );
-        let _ = palette.set((i + 1) as u8, color);
+    for (index, c) in (1..=255u8).zip(rgba_chunk.as_chunks::<4>().0) {
+        palette.set(index, ColorRgba::new(c[0], c[1], c[2], c[3]))?;
     }
     Ok(palette)
 }
@@ -100,7 +91,7 @@ pub fn default_palette_from_bytes(rgba_chunk: &[u8]) -> Result<Palette> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use voxel_core::{IVec3, Scene, VoxelModel};
+    use voxel_core::{IVec3, MvRotation, Scene, SceneNode, VoxelModel};
 
     #[test]
     fn roundtrip_basic_vox() {
@@ -133,5 +124,68 @@ mod tests {
         assert_eq!(s2.model(1).unwrap().get(1, 1, 1).unwrap(), 3);
         let objs = s2.list_objects();
         assert!(!objs.is_empty());
+    }
+
+    #[test]
+    fn hidden_rotated_objects_survive_a_round_trip_through_disk() {
+        let project = Project::new(4).unwrap();
+        let id = project
+            .add_object("turned", 4, IVec3::new(1, 2, 3))
+            .unwrap();
+        project.with_inner_mut(|p| {
+            p.scene.set_hidden(id, true);
+            turn(&mut p.scene, id);
+        });
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("scene.vox");
+
+        save_path(&project, &path).unwrap();
+        save_path(&project, &path).unwrap();
+        let loaded = load_path(&path).unwrap().snapshot();
+
+        let node = loaded.scene.transform(id).unwrap();
+        assert!(node.hidden);
+        assert_eq!(node.name, "turned");
+        assert_eq!(node.rotation, MvRotation(1 << 4 | 1 << 2));
+        assert_eq!(node.translation, IVec3::new(1, 2, 3));
+    }
+
+    fn turn(scene: &mut Scene, id: i32) {
+        let Some(SceneNode::Transform(node)) = scene.nodes.get_mut(&id) else {
+            panic!("not a transform");
+        };
+        node.rotation = MvRotation(1 << 4 | 1 << 2);
+    }
+
+    #[test]
+    fn files_without_a_scene_graph_lay_their_models_side_by_side() {
+        let mut bytes = write_vox(&VoxelModel::new(2, 2, 2).unwrap(), &Palette::default()).unwrap();
+        bytes.truncate(8);
+        bytes.extend(legacy_main(2));
+
+        let (scene, _) = read_vox_scene(&bytes).unwrap();
+
+        let objects = scene.list_objects();
+        assert_eq!(objects.len(), 2);
+        assert_eq!(objects[1].translation, IVec3::new(40, 0, 0));
+    }
+
+    fn legacy_main(models: usize) -> Vec<u8> {
+        let size: Vec<u8> = [1u32; 3].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let children: Vec<u8> = (0..models)
+            .flat_map(|_| [chunk(b"SIZE", &size), chunk(b"XYZI", &[0; 4])].concat())
+            .collect();
+        let mut main = chunk(b"MAIN", &[]);
+        main[8..12].copy_from_slice(&(children.len() as u32).to_le_bytes());
+        main.extend(children);
+        main
+    }
+
+    fn chunk(id: &[u8; 4], content: &[u8]) -> Vec<u8> {
+        let mut out = id.to_vec();
+        out.extend((content.len() as u32).to_le_bytes());
+        out.extend(0u32.to_le_bytes());
+        out.extend(content);
+        out
     }
 }
