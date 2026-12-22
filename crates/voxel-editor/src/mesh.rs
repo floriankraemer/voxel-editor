@@ -126,11 +126,7 @@ pub fn build_mesh_with_transform(
                     continue;
                 }
                 let c = palette.get(idx);
-                let color = [
-                    c.r as f32 / 255.0,
-                    c.g as f32 / 255.0,
-                    c.b as f32 / 255.0,
-                ];
+                let color = [c.r as f32 / 255.0, c.g as f32 / 255.0, c.b as f32 / 255.0];
 
                 for (normal, corners, (dx, dy, dz)) in FACES {
                     if model.get_or_empty(x + dx, y + dy, z + dz) != 0 {
@@ -175,7 +171,7 @@ pub fn build_mesh_with_transform(
 }
 
 pub fn build_world_mesh(
-    instances: &[( &VoxelModel, IVec3, MvRotation)],
+    instances: &[(&VoxelModel, IVec3, MvRotation)],
     palette: &Palette,
 ) -> MeshData {
     let mut mesh = MeshData {
@@ -287,57 +283,27 @@ pub fn build_ghost_cube_mesh(x: i32, y: i32, z: i32, rgba: [f32; 3], inset: f32)
     let faces: [([f32; 3], [[f32; 3]; 4]); 6] = [
         (
             [1.0, 0.0, 0.0],
-            [
-                [x1, y0, z0],
-                [x1, y1, z0],
-                [x1, y1, z1],
-                [x1, y0, z1],
-            ],
+            [[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]],
         ),
         (
             [-1.0, 0.0, 0.0],
-            [
-                [x0, y0, z1],
-                [x0, y1, z1],
-                [x0, y1, z0],
-                [x0, y0, z0],
-            ],
+            [[x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [x0, y0, z0]],
         ),
         (
             [0.0, 1.0, 0.0],
-            [
-                [x0, y1, z0],
-                [x0, y1, z1],
-                [x1, y1, z1],
-                [x1, y1, z0],
-            ],
+            [[x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]],
         ),
         (
             [0.0, -1.0, 0.0],
-            [
-                [x1, y0, z0],
-                [x1, y0, z1],
-                [x0, y0, z1],
-                [x0, y0, z0],
-            ],
+            [[x1, y0, z0], [x1, y0, z1], [x0, y0, z1], [x0, y0, z0]],
         ),
         (
             [0.0, 0.0, 1.0],
-            [
-                [x0, y0, z1],
-                [x1, y0, z1],
-                [x1, y1, z1],
-                [x0, y1, z1],
-            ],
+            [[x0, y0, z1], [x1, y0, z1], [x1, y1, z1], [x0, y1, z1]],
         ),
         (
             [0.0, 0.0, -1.0],
-            [
-                [x0, y1, z0],
-                [x1, y1, z0],
-                [x1, y0, z0],
-                [x0, y0, z0],
-            ],
+            [[x0, y1, z0], [x1, y1, z0], [x1, y0, z0], [x0, y0, z0]],
         ),
     ];
     let mut vertices = Vec::new();

@@ -40,9 +40,7 @@ impl ProjectInner {
 
     pub fn model_mut(&mut self) -> &mut VoxelModel {
         let id = self.active_model;
-        self.scene
-            .model_mut(id)
-            .expect("active model missing")
+        self.scene.model_mut(id).expect("active model missing")
     }
 }
 

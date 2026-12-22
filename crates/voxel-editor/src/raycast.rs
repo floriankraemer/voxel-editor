@@ -88,7 +88,11 @@ fn local_to_world_f(local: Vec3, t: IVec3, r: MvRotation) -> Vec3 {
 }
 
 fn world_point_to_local(world: Vec3, t: IVec3, r: MvRotation) -> Vec3 {
-    let p = Vec3::new(world.x - t.x as f32, world.y - t.y as f32, world.z - t.z as f32);
+    let p = Vec3::new(
+        world.x - t.x as f32,
+        world.y - t.y as f32,
+        world.z - t.z as f32,
+    );
     let m = r.to_matrix();
     Vec3::new(
         m[0][0] as f32 * p.x + m[1][0] as f32 * p.y + m[2][0] as f32 * p.z,
@@ -164,8 +168,7 @@ fn raycast_voxels(model: &VoxelModel, origin: Vec3, dir: Vec3, max_dist: f32) ->
 
     let mut prev = (x, y, z);
     // If we start inside a solid, ignore until we leave solids so hover isn't stuck on the near blob.
-    let mut seen_empty = !in_bounds(sx, sy, sz, x, y, z)
-        || model.get_or_empty(x, y, z) == 0;
+    let mut seen_empty = !in_bounds(sx, sy, sz, x, y, z) || model.get_or_empty(x, y, z) == 0;
 
     for _ in 0..1024 {
         if t > max_dist {

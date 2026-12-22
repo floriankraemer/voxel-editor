@@ -56,5 +56,9 @@ pub fn dict_get_ivec3(map: &HashMap<String, String>, key: &str) -> Option<(i32, 
     if parts.len() != 3 {
         return None;
     }
-    Some((parts[0].parse().ok()?, parts[1].parse().ok()?, parts[2].parse().ok()?))
+    Some((
+        parts[0].parse().ok()?,
+        parts[1].parse().ok()?,
+        parts[2].parse().ok()?,
+    ))
 }

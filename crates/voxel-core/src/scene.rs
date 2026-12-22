@@ -22,10 +22,15 @@ impl MvRotation {
         let index1 = (r & 0b11) as usize;
         let index2 = ((r >> 2) & 0b11) as usize;
         let index3 = !(index1 | index2) & 0b11; // remaining axis 0/1/2
+
         // MagicaVoxel packs row0/row1 non-zero column indices; row2 is the leftover.
         // If index1|index2 somehow invalid, fall back to identity.
         let i1 = index1.min(2);
-        let i2 = if index2 == index1 { (index1 + 1) % 3 } else { index2.min(2) };
+        let i2 = if index2 == index1 {
+            (index1 + 1) % 3
+        } else {
+            index2.min(2)
+        };
         let i3 = if i1 != 0 && i2 != 0 {
             0
         } else if i1 != 1 && i2 != 1 {
@@ -242,13 +247,7 @@ impl Scene {
                 };
                 let composed_r = compose_rotation(parent_r, trn.rotation);
                 self.walk_named(
-                    trn.child,
-                    composed_t,
-                    composed_r,
-                    hidden,
-                    trn.id,
-                    &trn.name,
-                    out,
+                    trn.child, composed_t, composed_r, hidden, trn.id, &trn.name, out,
                 );
             }
             SceneNode::Group(grp) => {
@@ -293,7 +292,7 @@ impl Scene {
         // Re-parent old child under a new transform kept? Simpler: make group with one
         // transform that points to old shape — but old root already is that transform.
         // MagicaVoxel structure: root TRN → GRP → [TRN→SHP, TRN→SHP, ...]
-        // Convert: create GRP containing current root's child via a new TRN? 
+        // Convert: create GRP containing current root's child via a new TRN?
         // Easiest path: create new root TRN→GRP, move old root under GRP.
         let old_root = self.root;
         let new_root = self.alloc_id();
@@ -440,7 +439,11 @@ fn compose_rotation(a: MvRotation, b: MvRotation) -> MvRotation {
 /// Transform local voxel coords → world (integer, MagicaVoxel style).
 pub fn local_to_world(local: IVec3, translation: IVec3, rotation: MvRotation) -> IVec3 {
     let r = rotation.rotate_vec(local);
-    IVec3::new(r.x + translation.x, r.y + translation.y, r.z + translation.z)
+    IVec3::new(
+        r.x + translation.x,
+        r.y + translation.y,
+        r.z + translation.z,
+    )
 }
 
 /// Inverse: world → local (for raycast hit mapping).
@@ -452,7 +455,11 @@ pub fn world_to_local(world: IVec3, translation: IVec3, rotation: MvRotation) ->
     );
     // Inverse of orthonormal rotation = transpose
     let m = rotation.to_matrix();
-    let mt = [[m[0][0], m[1][0], m[2][0]], [m[0][1], m[1][1], m[2][1]], [m[0][2], m[1][2], m[2][2]]];
+    let mt = [
+        [m[0][0], m[1][0], m[2][0]],
+        [m[0][1], m[1][1], m[2][1]],
+        [m[0][2], m[1][2], m[2][2]],
+    ];
     IVec3::new(
         mt[0][0] * p.x + mt[0][1] * p.y + mt[0][2] * p.z,
         mt[1][0] * p.x + mt[1][1] * p.y + mt[1][2] * p.z,

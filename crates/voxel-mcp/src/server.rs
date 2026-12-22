@@ -2,7 +2,9 @@ use crate::params::*;
 use parking_lot::Mutex;
 use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
-    model::{CallToolResult, Content, Implementation, ProtocolVersion, ServerCapabilities, ServerInfo},
+    model::{
+        CallToolResult, Content, Implementation, ProtocolVersion, ServerCapabilities, ServerInfo,
+    },
     tool, tool_handler, tool_router, ErrorData as McpError, ServerHandler,
 };
 use std::path::{Path, PathBuf};
@@ -54,7 +56,9 @@ impl VoxelMcpServer {
         ))]))
     }
 
-    #[tool(description = "List occupied voxels of the active model as JSON. Large models may be truncated.")]
+    #[tool(
+        description = "List occupied voxels of the active model as JSON. Large models may be truncated."
+    )]
     fn list_voxels(&self) -> Result<CallToolResult, McpError> {
         let snap = self.state.project.snapshot();
         let mut list = Vec::new();
@@ -73,7 +77,9 @@ impl VoxelMcpServer {
         )]))
     }
 
-    #[tool(description = "Set or erase a single voxel. color=0 erases; 1..=255 paints with palette index.")]
+    #[tool(
+        description = "Set or erase a single voxel. color=0 erases; 1..=255 paints with palette index."
+    )]
     fn set_voxel(
         &self,
         Parameters(SetVoxelParams { x, y, z, color }): Parameters<SetVoxelParams>,
@@ -91,10 +97,7 @@ impl VoxelMcpServer {
         &self,
         Parameters(Vec3Params { x, y, z }): Parameters<Vec3Params>,
     ) -> Result<CallToolResult, McpError> {
-        self.state
-            .project
-            .erase_voxel(x, y, z)
-            .map_err(core_err)?;
+        self.state.project.erase_voxel(x, y, z).map_err(core_err)?;
         self.state.persist()?;
         Ok(text(format!("erased ({x},{y},{z})")))
     }
@@ -159,7 +162,9 @@ impl VoxelMcpServer {
         Ok(text(format!("apply_brush changed {n} voxels")))
     }
 
-    #[tool(description = "Configure brush: kind=voxel|box|sphere|erase|flood_fill, optional mirror axes")]
+    #[tool(
+        description = "Configure brush: kind=voxel|box|sphere|erase|flood_fill, optional mirror axes"
+    )]
     fn set_brush(
         &self,
         Parameters(p): Parameters<BrushParams>,
@@ -338,10 +343,11 @@ impl VoxelMcpServer {
         &self,
         Parameters(p): Parameters<ObjectTranslationParams>,
     ) -> Result<CallToolResult, McpError> {
-        if !self.state.project.set_object_translation(
-            p.node_id,
-            IVec3::new(p.x, p.y, p.z),
-        ) {
+        if !self
+            .state
+            .project
+            .set_object_translation(p.node_id, IVec3::new(p.x, p.y, p.z))
+        {
             return Err(McpError::invalid_params("node is not a transform", None));
         }
         self.state.persist()?;
@@ -387,11 +393,10 @@ impl VoxelMcpServer {
         &self,
         Parameters(p): Parameters<ExportGodotParams>,
     ) -> Result<CallToolResult, McpError> {
-        let scope = voxel_export::ExportScope::parse(&p.scope).map_err(|e| {
-            McpError::invalid_params(e.to_string(), None)
-        })?;
-        let out = voxel_export::export_godot(&self.state.project, &p.path, scope)
-            .map_err(internal)?;
+        let scope = voxel_export::ExportScope::parse(&p.scope)
+            .map_err(|e| McpError::invalid_params(e.to_string(), None))?;
+        let out =
+            voxel_export::export_godot(&self.state.project, &p.path, scope).map_err(internal)?;
         Ok(text(
             serde_json::json!({
                 "glb": out.glb_path.display().to_string(),

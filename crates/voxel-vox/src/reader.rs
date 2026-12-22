@@ -96,7 +96,12 @@ pub fn read_vox_scene(data: &[u8]) -> Result<(Scene, Palette)> {
     let mut models = Vec::with_capacity(count);
     for i in 0..count {
         let (sx, sy, sz) = sizes[i];
-        models.push(VoxelModel::from_sparse(sx, sy, sz, xyzi[i].iter().copied())?);
+        models.push(VoxelModel::from_sparse(
+            sx,
+            sy,
+            sz,
+            xyzi[i].iter().copied(),
+        )?);
     }
 
     let scene = if nodes.is_empty() {
@@ -191,10 +196,7 @@ fn find_root(nodes: &HashMap<NodeId, SceneNode>) -> Option<NodeId> {
             SceneNode::Shape(_) => {}
         }
     }
-    nodes
-        .keys()
-        .copied()
-        .find(|id| !referenced.contains(id))
+    nodes.keys().copied().find(|id| !referenced.contains(id))
 }
 
 fn parse_ntrn(content: &[u8]) -> Result<TransformNode> {

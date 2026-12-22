@@ -1,15 +1,15 @@
 use anyhow::Result;
 use clap::Parser;
-use rmcp::{ServiceExt, transport::stdio};
+use rmcp::{transport::stdio, ServiceExt};
 use std::path::PathBuf;
 use tracing_subscriber::EnvFilter;
-use voxel_mcp::{
-    VoxelMcpServer, VoxelMcpState,
-    ensure_project_file,
-};
+use voxel_mcp::{ensure_project_file, VoxelMcpServer, VoxelMcpState};
 
 #[derive(Parser, Debug)]
-#[command(name = "voxel-mcp-server", about = "MCP server for voxel editing (.vox)")]
+#[command(
+    name = "voxel-mcp-server",
+    about = "MCP server for voxel editing (.vox)"
+)]
 struct Args {
     /// Path to the MagicaVoxel-compatible .vox project file
     #[arg(long, env = "VOXEL_PROJECT", default_value = "project.vox")]

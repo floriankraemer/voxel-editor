@@ -219,7 +219,12 @@ impl ViewportGpu {
             if buf.count <= 0 {
                 continue;
             }
-            gl.uniform_3_f32(Some(&self.u_line_color), buf.color[0], buf.color[1], buf.color[2]);
+            gl.uniform_3_f32(
+                Some(&self.u_line_color),
+                buf.color[0],
+                buf.color[1],
+                buf.color[2],
+            );
             gl.bind_vertex_array(Some(buf.vao));
             gl.draw_arrays(glow::LINES, 0, buf.count);
         }
@@ -304,10 +309,8 @@ unsafe fn upload_indexed(
         glow::DYNAMIC_DRAW,
     );
     gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(ebo));
-    let index_bytes = std::slice::from_raw_parts(
-        mesh.indices.as_ptr() as *const u8,
-        mesh.indices.len() * 4,
-    );
+    let index_bytes =
+        std::slice::from_raw_parts(mesh.indices.as_ptr() as *const u8, mesh.indices.len() * 4);
     gl.buffer_data_u8_slice(glow::ELEMENT_ARRAY_BUFFER, index_bytes, glow::DYNAMIC_DRAW);
     gl.bind_vertex_array(None);
 }
@@ -424,11 +427,7 @@ unsafe fn create_program(
     Ok(program)
 }
 
-unsafe fn compile_shader(
-    gl: &glow::Context,
-    kind: u32,
-    src: &str,
-) -> Result<glow::Shader, String> {
+unsafe fn compile_shader(gl: &glow::Context, kind: u32, src: &str) -> Result<glow::Shader, String> {
     let shader = gl.create_shader(kind)?;
     gl.shader_source(shader, src);
     gl.compile_shader(shader);

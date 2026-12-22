@@ -21,8 +21,7 @@ fn file_mtime(path: &Path) -> Option<SystemTime> {
 }
 
 fn load_app_icon() -> egui::IconData {
-    eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png"))
-        .expect("app icon png")
+    eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).expect("app icon png")
 }
 
 fn home_dir() -> Option<PathBuf> {
@@ -350,11 +349,7 @@ impl EditorApp {
         }
     }
 
-    fn pick(
-        &self,
-        rect: egui::Rect,
-        pos: egui::Pos2,
-    ) -> Option<(raycast::Hit, IVec3, IVec3)> {
+    fn pick(&self, rect: egui::Rect, pos: egui::Pos2) -> Option<(raycast::Hit, IVec3, IVec3)> {
         let local = Vec2::new(pos.x - rect.min.x, pos.y - rect.min.y);
         let size = Vec2::new(rect.width(), rect.height());
         let (origin, dir) = self.camera.screen_ray(local, size);
@@ -558,18 +553,16 @@ impl EditorApp {
                 [0.9, 0.25, 0.25]
             } else {
                 let c = snap.palette.get(snap.active_color);
-                [
-                    c.r as f32 / 255.0,
-                    c.g as f32 / 255.0,
-                    c.b as f32 / 255.0,
-                ]
+                [c.r as f32 / 255.0, c.g as f32 / 255.0, c.b as f32 / 255.0]
             };
             (
                 Some(LineLayer {
                     points: mesh::build_wire_cube(cell.x, cell.y, cell.z, 0.02),
                     color: wire_color,
                 }),
-                Some(mesh::build_ghost_cube_mesh(cell.x, cell.y, cell.z, fill, 0.04)),
+                Some(mesh::build_ghost_cube_mesh(
+                    cell.x, cell.y, cell.z, fill, 0.04,
+                )),
                 if h.erase { 0.28 } else { 0.38 },
             )
         } else {
@@ -596,7 +589,11 @@ impl eframe::App for EditorApp {
         // ── Top bar ──────────────────────────────────────────────
         egui::TopBottomPanel::top("top")
             .exact_height(44.0)
-            .frame(egui::Frame::new().fill(theme::PANEL_BG).inner_margin(egui::Margin::symmetric(12, 8)))
+            .frame(
+                egui::Frame::new()
+                    .fill(theme::PANEL_BG)
+                    .inner_margin(egui::Margin::symmetric(12, 8)),
+            )
             .show(ctx, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.label(
@@ -626,8 +623,9 @@ impl eframe::App for EditorApp {
                     if file_btn(ui, "Godot").clicked() {
                         self.export_godot_dialog();
                     }
-                    ui.checkbox(&mut self.auto_reload, "Auto")
-                        .on_hover_text("Reload when the .vox file changes (MCP generate / other tools)");
+                    ui.checkbox(&mut self.auto_reload, "Auto").on_hover_text(
+                        "Reload when the .vox file changes (MCP generate / other tools)",
+                    );
 
                     ui.add_space(16.0);
                     ui.separator();
@@ -654,10 +652,7 @@ impl eframe::App for EditorApp {
                         // no-op
                     }
                     if ui
-                        .add(
-                            egui::Button::new("Frame")
-                                .fill(egui::Color32::from_rgb(40, 44, 52)),
-                        )
+                        .add(egui::Button::new("Frame").fill(egui::Color32::from_rgb(40, 44, 52)))
                         .clicked()
                     {
                         self.frame_camera();
@@ -714,7 +709,10 @@ impl eframe::App for EditorApp {
                 egui::Frame::new()
                     .fill(theme::PANEL_BG)
                     .inner_margin(egui::Margin::same(12))
-                    .stroke(egui::Stroke::new(1.0_f32, egui::Color32::from_rgb(40, 44, 52))),
+                    .stroke(egui::Stroke::new(
+                        1.0_f32,
+                        egui::Color32::from_rgb(40, 44, 52),
+                    )),
             )
             .show(ctx, |ui| {
                 let mode = self.project.with_inner(|p| p.edit_mode);
@@ -754,8 +752,10 @@ impl eframe::App for EditorApp {
                                     (rgba[2] * 255.0) as u8,
                                     255,
                                 );
-                                let (rect, response) = ui
-                                    .allocate_exact_size(egui::vec2(15.0, 15.0), egui::Sense::click());
+                                let (rect, response) = ui.allocate_exact_size(
+                                    egui::vec2(15.0, 15.0),
+                                    egui::Sense::click(),
+                                );
                                 ui.painter().rect_filled(rect, 3.0, color);
                                 if i == active {
                                     ui.painter().rect_stroke(
@@ -1056,17 +1056,18 @@ impl eframe::App for EditorApp {
                         h.cell.x, h.cell.y, h.cell.z
                     );
                     // badge background
-                    let galley = painter.layout_no_wrap(
-                        text.clone(),
-                        egui::FontId::proportional(13.0),
-                        col,
-                    );
+                    let galley =
+                        painter.layout_no_wrap(text.clone(), egui::FontId::proportional(13.0), col);
                     let pos = rect.left_bottom() + egui::vec2(14.0, -36.0);
                     let bg = egui::Rect::from_min_size(
                         pos - egui::vec2(8.0, 4.0),
                         galley.size() + egui::vec2(16.0, 10.0),
                     );
-                    painter.rect_filled(bg, 6.0, egui::Color32::from_rgba_unmultiplied(12, 14, 18, 200));
+                    painter.rect_filled(
+                        bg,
+                        6.0,
+                        egui::Color32::from_rgba_unmultiplied(12, 14, 18, 200),
+                    );
                     painter.galley(pos, galley, col);
                 }
             });

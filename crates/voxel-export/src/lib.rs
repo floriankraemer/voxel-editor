@@ -114,11 +114,7 @@ fn collect_meshes(project: &Project, scope: ExportScope) -> Vec<mesh::CpuMesh> {
                 };
                 let n = used.entry(base.clone()).or_insert(0);
                 *n += 1;
-                let name = if *n == 1 {
-                    base
-                } else {
-                    format!("{base}_{n}")
-                };
+                let name = if *n == 1 { base } else { format!("{base}_{n}") };
                 out.push(build_local_mesh(
                     name,
                     model,

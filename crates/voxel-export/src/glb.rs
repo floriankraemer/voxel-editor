@@ -17,8 +17,20 @@ pub fn write_glb(meshes: &[CpuMesh]) -> Result<Vec<u8>> {
     let mut child_nodes = Vec::new();
 
     for (i, mesh) in meshes.iter().enumerate() {
-        let pos_acc = push_vec3(&mut bin, &mut buffer_views, &mut accessors, &mesh.positions, true);
-        let nrm_acc = push_vec3(&mut bin, &mut buffer_views, &mut accessors, &mesh.normals, false);
+        let pos_acc = push_vec3(
+            &mut bin,
+            &mut buffer_views,
+            &mut accessors,
+            &mesh.positions,
+            true,
+        );
+        let nrm_acc = push_vec3(
+            &mut bin,
+            &mut buffer_views,
+            &mut accessors,
+            &mesh.normals,
+            false,
+        );
         let col_acc = push_vec4(&mut bin, &mut buffer_views, &mut accessors, &mesh.colors);
         let idx_acc = push_indices(&mut bin, &mut buffer_views, &mut accessors, &mesh.indices);
 

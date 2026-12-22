@@ -76,9 +76,11 @@ fn encode_node(node: &SceneNode) -> Vec<u8> {
             content.extend_from_slice(&(-1_i32).to_le_bytes()); // reserved
             content.extend_from_slice(&t.layer_id.to_le_bytes());
             content.extend_from_slice(&1_i32.to_le_bytes()); // num frames
-            let tstr = format!("{} {} {}", t.translation.x, t.translation.y, t.translation.z);
-            let mut frame_owned: Vec<(String, String)> =
-                vec![("_t".into(), tstr)];
+            let tstr = format!(
+                "{} {} {}",
+                t.translation.x, t.translation.y, t.translation.z
+            );
+            let mut frame_owned: Vec<(String, String)> = vec![("_t".into(), tstr)];
             if t.rotation.0 != 0 {
                 frame_owned.push(("_r".into(), format!("{}", t.rotation.0)));
             }
