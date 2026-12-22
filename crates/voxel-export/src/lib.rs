@@ -4,8 +4,9 @@ mod glb;
 mod mesh;
 
 use mesh::build_local_mesh;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use voxel_core::Project;
+use voxel_core::{IVec3, MvRotation, Project, ProjectInner};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ExportError {
@@ -54,78 +55,76 @@ pub fn export_godot(
     scope: ExportScope,
 ) -> Result<GodotExport> {
     let glb_path = resolve_glb_path(path.as_ref());
-    if let Some(parent) = glb_path.parent() {
-        if !parent.as_os_str().is_empty() {
-            std::fs::create_dir_all(parent)?;
-        }
-    }
-
     let meshes = collect_meshes(project, scope);
-    let vertices: usize = meshes.iter().map(|m| m.positions.len()).sum();
-    let triangles: usize = meshes.iter().map(|m| m.indices.len() / 3).sum();
-    let mesh_count = meshes.iter().filter(|m| !m.is_empty()).count();
-
     let bytes = glb::write_glb(&meshes)?;
-    std::fs::write(&glb_path, bytes)?;
+    let tscn_path = write_files(&glb_path, &bytes)?;
+    Ok(GodotExport {
+        glb_path,
+        tscn_path,
+        meshes: meshes.iter().filter(|m| !m.is_empty()).count(),
+        vertices: meshes.iter().map(|m| m.positions.len()).sum(),
+        triangles: meshes.iter().map(|m| m.indices.len() / 3).sum(),
+    })
+}
 
+/// Write the model and its Godot wrapper scene, returning the wrapper's path.
+fn write_files(glb_path: &Path, bytes: &[u8]) -> Result<PathBuf> {
+    // A bare file name has an empty parent, which cannot be created.
+    if let Some(parent) = glb_path.parent().filter(|p| !p.as_os_str().is_empty()) {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(glb_path, bytes)?;
     let tscn_path = glb_path.with_extension("tscn");
     let file_name = glb_path
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("model.glb");
     std::fs::write(&tscn_path, godot_tscn(file_name))?;
-
-    Ok(GodotExport {
-        glb_path,
-        tscn_path,
-        meshes: mesh_count,
-        vertices,
-        triangles,
-    })
+    Ok(tscn_path)
 }
 
 fn collect_meshes(project: &Project, scope: ExportScope) -> Vec<mesh::CpuMesh> {
     let snap = project.snapshot();
     match scope {
-        ExportScope::ActiveModel => {
-            vec![build_local_mesh(
-                "model",
-                snap.model(),
-                &snap.palette,
-                voxel_core::IVec3::new(0, 0, 0),
-                voxel_core::MvRotation::IDENTITY,
-            )]
-        }
-        ExportScope::World => {
-            let mut out = Vec::new();
-            let mut used: std::collections::HashMap<String, usize> =
-                std::collections::HashMap::new();
-            for inst in snap.scene.collect_instances() {
-                if inst.hidden {
-                    continue;
-                }
-                let Some(model) = snap.scene.model(inst.model_id) else {
-                    continue;
-                };
-                let base = if inst.name.is_empty() {
-                    format!("object_{}", inst.transform_id)
-                } else {
-                    inst.name.clone()
-                };
-                let n = used.entry(base.clone()).or_insert(0);
-                *n += 1;
-                let name = if *n == 1 { base } else { format!("{base}_{n}") };
-                out.push(build_local_mesh(
-                    name,
-                    model,
-                    &snap.palette,
-                    inst.translation,
-                    inst.rotation,
-                ));
-            }
-            out
-        }
+        ExportScope::ActiveModel => vec![build_local_mesh(
+            "model",
+            snap.model(),
+            &snap.palette,
+            IVec3::ZERO,
+            MvRotation::IDENTITY,
+        )],
+        ExportScope::World => world_meshes(&snap),
     }
+}
+
+fn world_meshes(snap: &ProjectInner) -> Vec<mesh::CpuMesh> {
+    let mut used = HashMap::new();
+    snap.scene
+        .collect_instances()
+        .into_iter()
+        .filter(|inst| !inst.hidden)
+        .filter_map(|inst| {
+            let model = snap.scene.model(inst.model_id)?;
+            let name = unique_name(&mut used, inst.display_name());
+            Some(build_local_mesh(
+                name,
+                model,
+                &snap.palette,
+                inst.translation,
+                inst.rotation,
+            ))
+        })
+        .collect()
+}
+
+/// Godot needs sibling node names to differ: `a`, `a_2`, `a_3`.
+fn unique_name(used: &mut HashMap<String, usize>, base: String) -> String {
+    let n = used.entry(base.clone()).or_insert(0);
+    *n += 1;
+    if *n == 1 {
+        return base;
+    }
+    format!("{base}_{n}")
 }
 
 fn resolve_glb_path(path: &Path) -> PathBuf {
@@ -166,5 +165,62 @@ mod tests {
         assert_eq!(u32::from_le_bytes(bytes[4..8].try_into().unwrap()), 2);
         assert!(out.triangles > 0);
         assert!(out.tscn_path.exists());
+    }
+
+    #[test]
+    fn scope_names_parse() {
+        for name in ["", "World", "w", "scene"] {
+            assert_eq!(ExportScope::parse(name).unwrap(), ExportScope::World);
+        }
+        for name in ["model", "M", "active"] {
+            assert_eq!(ExportScope::parse(name).unwrap(), ExportScope::ActiveModel);
+        }
+        assert!(ExportScope::parse("all").is_err());
+    }
+
+    #[test]
+    fn output_paths_always_end_up_as_glb() {
+        let dir = tempfile::tempdir().unwrap();
+        let cases = [
+            ("out", "out.glb"),
+            ("out.tscn", "out.glb"),
+            ("out.gltf", "out.glb"),
+            ("out.bin", "out.bin"),
+        ];
+        for (given, expected) in cases {
+            assert_eq!(resolve_glb_path(Path::new(given)), PathBuf::from(expected));
+        }
+        assert_eq!(
+            resolve_glb_path(dir.path()),
+            dir.path().join("voxel_model.glb")
+        );
+    }
+
+    #[test]
+    fn repeated_object_names_are_numbered_and_hidden_ones_skipped() {
+        let p = Project::new(4).unwrap();
+        p.set_voxel(0, 0, 0, 1).unwrap();
+        p.duplicate_active_object("object", IVec3::new(8, 0, 0))
+            .unwrap();
+        let hidden = p
+            .duplicate_active_object("ghost", IVec3::new(16, 0, 0))
+            .unwrap();
+        p.with_inner_mut(|p| p.scene.set_hidden(hidden, true));
+
+        let names: Vec<_> = collect_meshes(&p, ExportScope::World)
+            .into_iter()
+            .map(|m| m.name)
+            .collect();
+
+        assert_eq!(names, ["object", "object_2"]);
+    }
+
+    #[test]
+    fn an_empty_model_is_not_exported() {
+        let p = Project::new(4).unwrap();
+
+        let result = export_godot(&p, "unused.glb", ExportScope::ActiveModel);
+
+        assert!(matches!(result, Err(ExportError::Empty)));
     }
 }
