@@ -31,6 +31,7 @@ fn app() -> (tempfile::TempDir, App) {
             |ctx, app: &mut EditorApp| app.show(ctx, None),
             EditorApp::new(editor, dialogs),
         );
+    crate::theme::apply(&harness.ctx);
     (dir, harness)
 }
 
