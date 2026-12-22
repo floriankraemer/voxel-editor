@@ -793,22 +793,17 @@ impl eframe::App for EditorApp {
                     egui::ScrollArea::vertical()
                         .max_height(160.0)
                         .show(ui, |ui| {
-                            for (id, name, t, hidden, mid) in &objects {
+                            for o in &objects {
+                                let (id, name, t) = (&o.id, &o.name, o.translation);
                                 let selected_here = selected == Some(*id);
-                                let label = format!("{name}  ·  m{mid}");
+                                let label = format!("{name}  ·  m{}", o.model_id);
                                 let resp = ui.selectable_label(selected_here, &label);
                                 if resp.clicked() {
                                     self.project.select_node(Some(*id));
                                     self.sync_translation_fields();
                                     self.status = format!("selected {name}");
                                 }
-                                resp.on_hover_text(format!(
-                                    "id {id}  t({},{},{}){}",
-                                    t.x,
-                                    t.y,
-                                    t.z,
-                                    if *hidden { " hidden" } else { "" }
-                                ));
+                                resp.on_hover_text(format!("id {id}  t({},{},{})", t.x, t.y, t.z));
                             }
                         });
 

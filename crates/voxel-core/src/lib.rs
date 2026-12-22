@@ -3,19 +3,25 @@
 //! — MagicaVoxel itself is closed-source; we reimplement from public .vox docs.
 
 mod brush;
+mod geometry;
 mod model;
 mod palette;
 mod project;
+mod rotation;
 mod scene;
+mod surface;
 
-pub use brush::{BrushKind, BrushOptions, MirrorAxes};
-pub use model::{IVec3, VoxelModel};
+pub use brush::{Axis, BrushKind, BrushOptions, MirrorAxes};
+pub use geometry::{cuboid, IVec3};
+pub use model::VoxelModel;
 pub use palette::{ColorRgba, Palette};
 pub use project::{EditMode, Project, ProjectInner};
+pub use rotation::{local_to_world, world_to_local, MvRotation};
 pub use scene::{
-    local_to_world, world_to_local, GroupNode, ModelId, MvRotation, NodeId, Scene, SceneNode,
-    ShapeNode, TransformNode, WorldInstance,
+    GroupNode, ModelId, NodeId, ObjectSummary, Scene, SceneNode, ShapeNode, TransformNode,
+    WorldInstance,
 };
+pub use surface::{exposed_faces, CubeFace, Quad, CUBE_FACES, QUAD_INDICES};
 
 pub type ColorIndex = u8;
 
@@ -34,6 +40,8 @@ pub enum CoreError {
     InvalidColor(u8),
     #[error("invalid size {0}x{1}x{2} (each axis must be 1..=256)")]
     InvalidSize(u32, u32, u32),
+    #[error("unknown {what} '{value}'")]
+    UnknownName { what: &'static str, value: String },
 }
 
 pub type Result<T> = std::result::Result<T, CoreError>;

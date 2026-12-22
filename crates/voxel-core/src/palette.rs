@@ -114,3 +114,27 @@ const DEFAULT_PALETTE: [u32; 256] = [
     0xff880000, 0xff770000, 0xff550000, 0xff440000, 0xff220000, 0xff110000, 0xffeeeeee, 0xffdddddd,
     0xffbbbbbb, 0xffaaaaaa, 0xff888888, 0xff777777, 0xff555555, 0xff444444, 0xff222222, 0xff111111,
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn index_zero_is_reserved_and_other_slots_are_writable() {
+        let mut palette = Palette::default();
+        let teal = ColorRgba::rgb(0, 128, 128);
+
+        assert!(palette.set(0, teal).is_err());
+        palette.set(1, teal).unwrap();
+
+        assert_eq!(palette.get(1), teal);
+        assert_eq!(palette.as_slice().len(), 256);
+    }
+
+    #[test]
+    fn colors_convert_to_unit_floats() {
+        let rgba = ColorRgba::new(255, 0, 51, 255).to_egui_rgba();
+
+        assert_eq!(rgba, [1.0, 0.0, 0.2, 1.0]);
+    }
+}

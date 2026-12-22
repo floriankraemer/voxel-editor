@@ -1,93 +1,15 @@
 //! MagicaVoxel-style scene graph (world editor).
 //! Nodes: Transform (nTRN) → Group (nGRP) | Shape (nSHP).
 
-use crate::{IVec3, Result, VoxelModel};
+use crate::{IVec3, MvRotation, Result, VoxelModel};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 pub type NodeId = i32;
 pub type ModelId = usize;
 
-/// MagicaVoxel packed rotation (single byte) + helpers.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub struct MvRotation(pub u8);
-
-impl MvRotation {
-    pub const IDENTITY: Self = Self(0);
-
-    /// Decode to row-major 3×3 with entries in {-1,0,1}.
-    pub fn to_matrix(self) -> [[i32; 3]; 3] {
-        let r = self.0;
-        let mut m = [[0_i32; 3]; 3];
-        let index1 = (r & 0b11) as usize;
-        let index2 = ((r >> 2) & 0b11) as usize;
-        let index3 = !(index1 | index2) & 0b11; // remaining axis 0/1/2
-
-        // MagicaVoxel packs row0/row1 non-zero column indices; row2 is the leftover.
-        // If index1|index2 somehow invalid, fall back to identity.
-        let i1 = index1.min(2);
-        let i2 = if index2 == index1 {
-            (index1 + 1) % 3
-        } else {
-            index2.min(2)
-        };
-        let i3 = if i1 != 0 && i2 != 0 {
-            0
-        } else if i1 != 1 && i2 != 1 {
-            1
-        } else {
-            2
-        };
-        let _ = index3;
-        let s0 = if (r & (1 << 4)) != 0 { -1 } else { 1 };
-        let s1 = if (r & (1 << 5)) != 0 { -1 } else { 1 };
-        let s2 = if (r & (1 << 6)) != 0 { -1 } else { 1 };
-        m[0][i1] = s0;
-        m[1][i2] = s1;
-        m[2][i3] = s2;
-        // Ensure proper rotation (det = ±1). If zero row, identity.
-        if m[0] == [0, 0, 0] || m[1] == [0, 0, 0] || m[2] == [0, 0, 0] {
-            return [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
-        }
-        m
-    }
-
-    pub fn from_matrix(m: [[i32; 3]; 3]) -> Self {
-        // Find non-zero columns for first two rows
-        let col = |row: usize| -> (usize, i32) {
-            m[row]
-                .iter()
-                .enumerate()
-                .find(|(_, &v)| v != 0)
-                .map_or((0, 1), |(c, &v)| (c, v.signum()))
-        };
-        let (c0, s0) = col(0);
-        let (c1, s1) = col(1);
-        let (_, s2) = col(2);
-        let mut r = 0u8;
-        r |= (c0 as u8) & 0b11;
-        r |= ((c1 as u8) & 0b11) << 2;
-        if s0 < 0 {
-            r |= 1 << 4;
-        }
-        if s1 < 0 {
-            r |= 1 << 5;
-        }
-        if s2 < 0 {
-            r |= 1 << 6;
-        }
-        Self(r)
-    }
-
-    pub fn rotate_vec(self, v: IVec3) -> IVec3 {
-        let m = self.to_matrix();
-        IVec3::new(
-            m[0][0] * v.x + m[0][1] * v.y + m[0][2] * v.z,
-            m[1][0] * v.x + m[1][1] * v.y + m[1][2] * v.z,
-            m[2][0] * v.x + m[2][1] * v.y + m[2][2] * v.z,
-        )
-    }
-}
+/// Deeper than any real scene; stops a cyclic graph from a damaged file.
+const MAX_DEPTH: u32 = 64;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TransformNode {
@@ -138,6 +60,20 @@ impl SceneNode {
     }
 }
 
+impl TransformNode {
+    pub fn unnamed(id: NodeId, child: NodeId) -> Self {
+        Self {
+            id,
+            name: String::new(),
+            hidden: false,
+            child,
+            translation: IVec3::ZERO,
+            rotation: MvRotation::IDENTITY,
+            layer_id: -1,
+        }
+    }
+}
+
 /// What a scene node passes down to its children while flattening.
 #[derive(Clone, Copy)]
 struct Inherited<'a> {
@@ -146,6 +82,47 @@ struct Inherited<'a> {
     hidden: bool,
     owner: NodeId,
     name: &'a str,
+    depth: u32,
+}
+
+impl<'a> Inherited<'a> {
+    const ORIGIN: Self = Self {
+        translation: IVec3::ZERO,
+        rotation: MvRotation::IDENTITY,
+        hidden: false,
+        owner: 0,
+        name: "",
+        depth: 0,
+    };
+
+    fn through(self, trn: &'a TransformNode) -> Self {
+        Self {
+            translation: self.translation + self.rotation.rotate_vec(trn.translation),
+            rotation: self.rotation.compose(trn.rotation),
+            hidden: self.hidden || trn.hidden,
+            owner: trn.id,
+            name: &trn.name,
+            depth: self.depth,
+        }
+    }
+
+    fn deeper(self) -> Self {
+        Self {
+            depth: self.depth + 1,
+            ..self
+        }
+    }
+
+    fn instance(self, model_id: ModelId) -> WorldInstance {
+        WorldInstance {
+            transform_id: self.owner,
+            model_id,
+            name: self.name.to_string(),
+            translation: self.translation,
+            rotation: self.rotation,
+            hidden: self.hidden,
+        }
+    }
 }
 
 /// Flattened drawable instance in world space.
@@ -159,6 +136,24 @@ pub struct WorldInstance {
     pub hidden: bool,
 }
 
+impl WorldInstance {
+    pub fn display_name(&self) -> String {
+        if self.name.is_empty() {
+            return format!("object_{}", self.transform_id);
+        }
+        self.name.clone()
+    }
+}
+
+/// A visible object as listed in the world editor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectSummary {
+    pub id: NodeId,
+    pub name: String,
+    pub translation: IVec3,
+    pub model_id: ModelId,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Scene {
     pub models: Vec<VoxelModel>,
@@ -170,34 +165,22 @@ pub struct Scene {
 impl Scene {
     /// Single model at origin (backward-compatible default).
     pub fn from_single_model(model: VoxelModel) -> Self {
-        let mut nodes = HashMap::new();
-        let shape_id = 1;
-        let trn_id = 0;
-        nodes.insert(
-            shape_id,
-            SceneNode::Shape(ShapeNode {
-                id: shape_id,
-                model_ids: vec![0],
-            }),
-        );
-        nodes.insert(
-            trn_id,
-            SceneNode::Transform(TransformNode {
-                id: trn_id,
-                name: "object".into(),
-                hidden: false,
-                child: shape_id,
-                translation: IVec3::new(0, 0, 0),
-                rotation: MvRotation::IDENTITY,
-                layer_id: -1,
-            }),
-        );
-        Self {
+        let (trn_id, shape_id) = (0, 1);
+        let mut scene = Self {
             models: vec![model],
-            nodes,
+            nodes: HashMap::new(),
             root: trn_id,
             next_id: 2,
-        }
+        };
+        scene.insert(SceneNode::Shape(ShapeNode {
+            id: shape_id,
+            model_ids: vec![0],
+        }));
+        scene.insert(SceneNode::Transform(TransformNode {
+            name: "object".into(),
+            ..TransformNode::unnamed(trn_id, shape_id)
+        }));
+        scene
     }
 
     pub fn new_empty_world(default_size: u32) -> Result<Self> {
@@ -211,6 +194,10 @@ impl Scene {
         id
     }
 
+    pub fn insert(&mut self, node: SceneNode) {
+        self.nodes.insert(node.id(), node);
+    }
+
     pub fn model(&self, id: ModelId) -> Option<&VoxelModel> {
         self.models.get(id)
     }
@@ -219,97 +206,69 @@ impl Scene {
         self.models.get_mut(id)
     }
 
+    pub fn transform(&self, id: NodeId) -> Option<&TransformNode> {
+        match self.nodes.get(&id)? {
+            SceneNode::Transform(trn) => Some(trn),
+            _ => None,
+        }
+    }
+
+    fn transform_mut(&mut self, id: NodeId) -> Option<&mut TransformNode> {
+        match self.nodes.get_mut(&id)? {
+            SceneNode::Transform(trn) => Some(trn),
+            _ => None,
+        }
+    }
+
     /// Flatten scene into drawable instances (world editor view).
     pub fn collect_instances(&self) -> Vec<WorldInstance> {
         let mut out = Vec::new();
-        let origin = Inherited {
-            translation: IVec3::new(0, 0, 0),
-            rotation: MvRotation::IDENTITY,
-            hidden: false,
-            owner: 0,
-            name: "",
-        };
-        self.walk_named(self.root, origin, &mut out);
+        self.walk(self.root, Inherited::ORIGIN, &mut out);
         out
     }
 
-    fn walk_named(&self, node_id: NodeId, parent: Inherited<'_>, out: &mut Vec<WorldInstance>) {
+    fn walk(&self, node_id: NodeId, parent: Inherited<'_>, out: &mut Vec<WorldInstance>) {
         let Some(node) = self.nodes.get(&node_id) else {
             return;
         };
+        if parent.depth >= MAX_DEPTH {
+            return;
+        }
+        let parent = parent.deeper();
         match node {
-            SceneNode::Transform(trn) => {
-                let lt = parent.rotation.rotate_vec(trn.translation);
-                let t = parent.translation;
-                let child = Inherited {
-                    translation: IVec3::new(t.x + lt.x, t.y + lt.y, t.z + lt.z),
-                    rotation: compose_rotation(parent.rotation, trn.rotation),
-                    hidden: parent.hidden || trn.hidden,
-                    owner: trn.id,
-                    name: &trn.name,
-                };
-                self.walk_named(trn.child, child, out);
-            }
-            SceneNode::Group(grp) => {
-                for &child in &grp.children {
-                    self.walk_named(child, parent, out);
-                }
-            }
+            SceneNode::Transform(trn) => self.walk(trn.child, parent.through(trn), out),
+            SceneNode::Group(grp) => self.walk_all(&grp.children, parent, out),
             SceneNode::Shape(shp) => {
-                for &mid in &shp.model_ids {
-                    out.push(WorldInstance {
-                        transform_id: parent.owner,
-                        model_id: mid,
-                        name: parent.name.to_string(),
-                        translation: parent.translation,
-                        rotation: parent.rotation,
-                        hidden: parent.hidden,
-                    });
-                }
+                out.extend(shp.model_ids.iter().map(|&mid| parent.instance(mid)))
             }
         }
     }
 
-    /// Ensure root is Transform → Group so we can add objects.
+    fn walk_all(&self, ids: &[NodeId], parent: Inherited<'_>, out: &mut Vec<WorldInstance>) {
+        for &id in ids {
+            self.walk(id, parent, out);
+        }
+    }
+
+    /// Ensure the root is Transform → Group so objects can be added beside each other.
     pub fn ensure_world_root(&mut self) {
-        // If root transform's child is Shape, wrap in Group.
-        let Some(SceneNode::Transform(trn)) = self.nodes.get(&self.root).cloned() else {
+        let Some(root) = self.transform(self.root) else {
             return;
         };
-        if matches!(self.nodes.get(&trn.child), Some(SceneNode::Group(_))) {
+        if matches!(self.nodes.get(&root.child), Some(SceneNode::Group(_))) {
             return;
         }
-        let old_child = trn.child;
         let group_id = self.alloc_id();
-        // Re-parent old child under a new transform kept? Simpler: make group with one
-        // transform that points to old shape — but old root already is that transform.
-        // MagicaVoxel structure: root TRN → GRP → [TRN→SHP, TRN→SHP, ...]
-        // Convert: create GRP containing current root's child via a new TRN?
-        // Easiest path: create new root TRN→GRP, move old root under GRP.
-        let old_root = self.root;
         let new_root = self.alloc_id();
-        self.nodes.insert(
-            group_id,
-            SceneNode::Group(GroupNode {
-                id: group_id,
-                name: "root".into(),
-                children: vec![old_root],
-            }),
-        );
-        self.nodes.insert(
-            new_root,
-            SceneNode::Transform(TransformNode {
-                id: new_root,
-                name: "".into(),
-                hidden: false,
-                child: group_id,
-                translation: IVec3::new(0, 0, 0),
-                rotation: MvRotation::IDENTITY,
-                layer_id: -1,
-            }),
-        );
+        self.insert(SceneNode::Group(GroupNode {
+            id: group_id,
+            name: "root".into(),
+            children: vec![self.root],
+        }));
+        self.insert(SceneNode::Transform(TransformNode::unnamed(
+            new_root, group_id,
+        )));
         self.root = new_root;
-        let _ = old_child;
     }
 
     /// Add a new object: copy of model or empty, at translation.
@@ -324,139 +283,80 @@ impl Scene {
         self.models.push(model);
         let shape_id = self.alloc_id();
         let trn_id = self.alloc_id();
-        self.nodes.insert(
-            shape_id,
-            SceneNode::Shape(ShapeNode {
-                id: shape_id,
-                model_ids: vec![model_id],
-            }),
-        );
-        self.nodes.insert(
-            trn_id,
-            SceneNode::Transform(TransformNode {
-                id: trn_id,
-                name: name.into(),
-                hidden: false,
-                child: shape_id,
-                translation,
-                rotation: MvRotation::IDENTITY,
-                layer_id: 0,
-            }),
-        );
-        // Attach under root group
-        if let Some(SceneNode::Transform(root_trn)) = self.nodes.get(&self.root).cloned() {
-            if let Some(SceneNode::Group(grp)) = self.nodes.get_mut(&root_trn.child) {
-                grp.children.push(trn_id);
-            }
-        }
+        self.insert(SceneNode::Shape(ShapeNode {
+            id: shape_id,
+            model_ids: vec![model_id],
+        }));
+        self.insert(SceneNode::Transform(TransformNode {
+            name: name.into(),
+            translation,
+            layer_id: 0,
+            ..TransformNode::unnamed(trn_id, shape_id)
+        }));
+        self.attach_to_root_group(trn_id);
         trn_id
     }
 
-    pub fn set_translation(&mut self, trn_id: NodeId, t: IVec3) -> bool {
-        if let Some(SceneNode::Transform(trn)) = self.nodes.get_mut(&trn_id) {
-            trn.translation = t;
-            true
-        } else {
-            false
+    fn attach_to_root_group(&mut self, child: NodeId) {
+        let Some(group_id) = self.transform(self.root).map(|t| t.child) else {
+            return;
+        };
+        if let Some(SceneNode::Group(group)) = self.nodes.get_mut(&group_id) {
+            group.children.push(child);
         }
+    }
+
+    fn update_transform(&mut self, id: NodeId, change: impl FnOnce(&mut TransformNode)) -> bool {
+        let Some(trn) = self.transform_mut(id) else {
+            return false;
+        };
+        change(trn);
+        true
+    }
+
+    pub fn set_translation(&mut self, trn_id: NodeId, t: IVec3) -> bool {
+        self.update_transform(trn_id, |trn| trn.translation = t)
     }
 
     pub fn set_hidden(&mut self, trn_id: NodeId, hidden: bool) -> bool {
-        if let Some(SceneNode::Transform(trn)) = self.nodes.get_mut(&trn_id) {
-            trn.hidden = hidden;
-            true
-        } else {
-            false
-        }
+        self.update_transform(trn_id, |trn| trn.hidden = hidden)
     }
 
     pub fn rename(&mut self, trn_id: NodeId, name: String) -> bool {
-        if let Some(SceneNode::Transform(trn)) = self.nodes.get_mut(&trn_id) {
-            trn.name = name;
-            true
-        } else {
-            false
-        }
+        self.update_transform(trn_id, |trn| trn.name = name)
     }
 
     /// Model id referenced by a transform (first shape model).
     pub fn model_id_for_transform(&self, trn_id: NodeId) -> Option<ModelId> {
-        let SceneNode::Transform(trn) = self.nodes.get(&trn_id)? else {
-            return None;
-        };
-        self.find_shape_model(trn.child)
+        self.find_shape_model(self.transform(trn_id)?.child, 0)
     }
 
-    fn find_shape_model(&self, node_id: NodeId) -> Option<ModelId> {
+    fn find_shape_model(&self, node_id: NodeId, depth: u32) -> Option<ModelId> {
+        if depth >= MAX_DEPTH {
+            return None;
+        }
         match self.nodes.get(&node_id)? {
             SceneNode::Shape(s) => s.model_ids.first().copied(),
-            SceneNode::Group(g) => g.children.iter().find_map(|&c| self.find_shape_model(c)),
-            SceneNode::Transform(t) => self.find_shape_model(t.child),
+            SceneNode::Group(g) => g
+                .children
+                .iter()
+                .find_map(|&c| self.find_shape_model(c, depth + 1)),
+            SceneNode::Transform(t) => self.find_shape_model(t.child, depth + 1),
         }
     }
 
-    pub fn list_objects(&self) -> Vec<(NodeId, String, IVec3, bool, ModelId)> {
+    pub fn list_objects(&self) -> Vec<ObjectSummary> {
         self.collect_instances()
             .into_iter()
             .filter(|i| !i.hidden)
-            .map(|i| {
-                (
-                    i.transform_id,
-                    if i.name.is_empty() {
-                        format!("object_{}", i.transform_id)
-                    } else {
-                        i.name.clone()
-                    },
-                    i.translation,
-                    i.hidden,
-                    i.model_id,
-                )
+            .map(|i| ObjectSummary {
+                id: i.transform_id,
+                name: i.display_name(),
+                translation: i.translation,
+                model_id: i.model_id,
             })
             .collect()
     }
-}
-
-fn compose_rotation(a: MvRotation, b: MvRotation) -> MvRotation {
-    let ma = a.to_matrix();
-    let mb = b.to_matrix();
-    let mut m = [[0_i32; 3]; 3];
-    for r in 0..3 {
-        for c in 0..3 {
-            m[r][c] = ma[r][0] * mb[0][c] + ma[r][1] * mb[1][c] + ma[r][2] * mb[2][c];
-        }
-    }
-    MvRotation::from_matrix(m)
-}
-
-/// Transform local voxel coords → world (integer, MagicaVoxel style).
-pub fn local_to_world(local: IVec3, translation: IVec3, rotation: MvRotation) -> IVec3 {
-    let r = rotation.rotate_vec(local);
-    IVec3::new(
-        r.x + translation.x,
-        r.y + translation.y,
-        r.z + translation.z,
-    )
-}
-
-/// Inverse: world → local (for raycast hit mapping).
-pub fn world_to_local(world: IVec3, translation: IVec3, rotation: MvRotation) -> IVec3 {
-    let p = IVec3::new(
-        world.x - translation.x,
-        world.y - translation.y,
-        world.z - translation.z,
-    );
-    // Inverse of orthonormal rotation = transpose
-    let m = rotation.to_matrix();
-    let mt = [
-        [m[0][0], m[1][0], m[2][0]],
-        [m[0][1], m[1][1], m[2][1]],
-        [m[0][2], m[1][2], m[2][2]],
-    ];
-    IVec3::new(
-        mt[0][0] * p.x + mt[0][1] * p.y + mt[0][2] * p.z,
-        mt[1][0] * p.x + mt[1][1] * p.y + mt[1][2] * p.z,
-        mt[2][0] * p.x + mt[2][1] * p.y + mt[2][2] * p.z,
-    )
 }
 
 #[cfg(test)]
@@ -464,13 +364,8 @@ mod tests {
     use super::*;
     use crate::Project;
 
-    #[test]
-    fn rotation_survives_matrix_round_trip() {
-        let quarter_turn_z = [[0, -1, 0], [1, 0, 0], [0, 0, 1]];
-        assert_eq!(
-            MvRotation::from_matrix(quarter_turn_z).to_matrix(),
-            quarter_turn_z
-        );
+    fn scene() -> Scene {
+        Scene::new_empty_world(4).unwrap()
     }
 
     #[test]
@@ -484,6 +379,39 @@ mod tests {
 
         let copy = instances.iter().find(|i| i.name == "copy").unwrap();
         assert_eq!(instances.len(), 2);
-        assert_eq!((copy.translation.x, copy.translation.y), (40, 0));
+        assert_eq!(copy.translation, IVec3::new(40, 0, 0));
+    }
+
+    #[test]
+    fn hidden_objects_are_not_listed_and_unnamed_ones_get_a_name() {
+        let mut scene = scene();
+        let empty = VoxelModel::new(1, 1, 1).unwrap();
+        let id = scene.add_object("", empty, IVec3::ZERO);
+        assert_eq!(scene.list_objects()[1].name, format!("object_{id}"));
+
+        assert!(scene.set_hidden(id, true));
+
+        assert_eq!(scene.list_objects().len(), 1);
+    }
+
+    #[test]
+    fn only_transform_nodes_can_be_edited() {
+        let mut scene = scene();
+
+        assert!(scene.rename(0, "renamed".into()));
+        assert!(!scene.set_translation(1, IVec3::ZERO));
+        assert_eq!(scene.model_id_for_transform(0), Some(0));
+        assert_eq!(scene.model_id_for_transform(1), None);
+        assert_eq!(scene.nodes[&0].name(), "renamed");
+        assert_eq!(scene.nodes[&1].name(), "");
+    }
+
+    #[test]
+    fn a_cyclic_graph_terminates() {
+        let mut scene = scene();
+        scene.insert(SceneNode::Transform(TransformNode::unnamed(1, 0)));
+
+        assert!(scene.collect_instances().is_empty());
+        assert_eq!(scene.model_id_for_transform(0), None);
     }
 }

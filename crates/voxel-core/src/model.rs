@@ -1,18 +1,5 @@
-use crate::{ColorIndex, CoreError, Result};
+use crate::{cuboid, ColorIndex, CoreError, IVec3, Result};
 use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
-pub struct IVec3 {
-    pub x: i32,
-    pub y: i32,
-    pub z: i32,
-}
-
-impl IVec3 {
-    pub const fn new(x: i32, y: i32, z: i32) -> Self {
-        Self { x, y, z }
-    }
-}
 
 /// Dense voxel volume. Value 0 = empty; 1..=255 = palette index.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -43,6 +30,16 @@ impl VoxelModel {
         (self.size_x, self.size_y, self.size_z)
     }
 
+    /// Every cell of the volume, x varying fastest.
+    pub fn cells(&self) -> impl Iterator<Item = IVec3> {
+        let last = IVec3::new(
+            self.size_x as i32 - 1,
+            self.size_y as i32 - 1,
+            self.size_z as i32 - 1,
+        );
+        cuboid(IVec3::ZERO, last)
+    }
+
     pub fn size_x(&self) -> u32 {
         self.size_x
     }
@@ -60,14 +57,13 @@ impl VoxelModel {
         Ok(())
     }
 
+    fn contains(&self, x: i32, y: i32, z: i32) -> bool {
+        let inside = |v: i32, size: u32| v >= 0 && (v as u32) < size;
+        inside(x, self.size_x) && inside(y, self.size_y) && inside(z, self.size_z)
+    }
+
     fn index(&self, x: i32, y: i32, z: i32) -> Result<usize> {
-        if x < 0
-            || y < 0
-            || z < 0
-            || x as u32 >= self.size_x
-            || y as u32 >= self.size_y
-            || z as u32 >= self.size_z
-        {
+        if !self.contains(x, y, z) {
             return Err(CoreError::OutOfBounds {
                 x,
                 y,
@@ -83,7 +79,7 @@ impl VoxelModel {
     }
 
     pub fn in_bounds(&self, x: i32, y: i32, z: i32) -> bool {
-        self.index(x, y, z).is_ok()
+        self.contains(x, y, z)
     }
 
     pub fn get(&self, x: i32, y: i32, z: i32) -> Result<ColorIndex> {
@@ -107,16 +103,8 @@ impl VoxelModel {
     pub fn resize(&mut self, size_x: u32, size_y: u32, size_z: u32) -> Result<()> {
         Self::validate_size(size_x, size_y, size_z)?;
         let mut next = Self::new(size_x, size_y, size_z)?;
-        let copy_x = self.size_x.min(size_x);
-        let copy_y = self.size_y.min(size_y);
-        let copy_z = self.size_z.min(size_z);
-        for z in 0..copy_z {
-            for y in 0..copy_y {
-                for x in 0..copy_x {
-                    let c = self.get(x as i32, y as i32, z as i32)?;
-                    next.set(x as i32, y as i32, z as i32, c)?;
-                }
-            }
+        for c in next.cells() {
+            next.set(c.x, c.y, c.z, self.get_or_empty(c.x, c.y, c.z))?;
         }
         *self = next;
         Ok(())
@@ -156,5 +144,52 @@ impl VoxelModel {
             model.set(x as i32, y as i32, z as i32, c)?;
         }
         Ok(model)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_sizes_outside_the_magicavoxel_limits() {
+        assert!(VoxelModel::new(0, 1, 1).is_err());
+        assert!(VoxelModel::new(1, 257, 1).is_err());
+        assert!(VoxelModel::new(256, 1, 1).is_ok());
+    }
+
+    #[test]
+    fn access_outside_the_volume_is_an_error_or_empty() {
+        let mut model = VoxelModel::new(2, 2, 2).unwrap();
+
+        assert!(model.set(2, 0, 0, 1).is_err());
+        assert!(model.get(-1, 0, 0).is_err());
+        assert!(!model.in_bounds(0, 0, 2));
+        assert_eq!(model.get_or_empty(9, 9, 9), 0);
+    }
+
+    #[test]
+    fn resize_keeps_the_overlapping_voxels() {
+        let mut model = VoxelModel::new(4, 4, 4).unwrap();
+        model.set(1, 1, 1, 5).unwrap();
+        model.set(3, 3, 3, 6).unwrap();
+
+        model.resize(2, 2, 8).unwrap();
+
+        assert_eq!(model.size(), (2, 2, 8));
+        assert_eq!(model.get(1, 1, 1).unwrap(), 5);
+        assert_eq!(model.voxel_count(), 1);
+    }
+
+    #[test]
+    fn sparse_voxels_round_trip_and_clear_empties() {
+        let voxels = [(1, 0, 0, 2), (0, 1, 1, 3), (0, 0, 0, 0)];
+        let mut model = VoxelModel::from_sparse(2, 2, 2, voxels).unwrap();
+
+        let occupied: Vec<_> = model.iter_occupied().collect();
+        model.clear();
+
+        assert_eq!(occupied, vec![(1, 0, 0, 2), (0, 1, 1, 3)]);
+        assert_eq!(model.voxel_count(), 0);
     }
 }

@@ -2,5 +2,8 @@
 
 mod params;
 mod server;
+mod state;
+mod tools;
 
-pub use server::{ensure_project_file, VoxelMcpServer, VoxelMcpState};
+pub use server::VoxelMcpServer;
+pub use state::{ensure_project_file, VoxelMcpState};
