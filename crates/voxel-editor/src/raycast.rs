@@ -148,6 +148,12 @@ fn raycast_model(
 /// First solid entered from empty/outside along the ray (skips solids at ray origin).
 fn raycast_voxels(model: &VoxelModel, origin: Vec3, dir: Vec3, max_dist: f32) -> Option<Hit> {
     let (sx, sy, sz) = model.size();
+    let max = Vec3::new(sx as f32, sy as f32, sz as f32);
+    let (t_enter, _) = ray_aabb(origin, dir, Vec3::ZERO, max)?;
+    // March from just outside the entry face: the camera is usually far from the volume.
+    let t_start = (t_enter - 1e-3).max(0.0);
+    let origin = origin + dir * t_start;
+    let max_dist = max_dist - t_start;
     let mut t = 0.0_f32;
 
     let mut x = origin.x.floor() as i32;
@@ -188,7 +194,7 @@ fn raycast_voxels(model: &VoxelModel, origin: Vec3, dir: Vec3, max_dist: f32) ->
                         place_x: prev.0,
                         place_y: prev.1,
                         place_z: prev.2,
-                        t,
+                        t: t_start + t,
                         from_solid: true,
                         transform_id: None,
                         model_id: None,
@@ -292,6 +298,24 @@ fn initial_t_max(o: f32, d: f32, cell: i32) -> f32 {
             cell as f32
         };
         (next - o) / d
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hits_the_near_surface_from_a_camera_far_outside_the_volume() {
+        let mut model = VoxelModel::new(8, 8, 8).unwrap();
+        model.set(4, 4, 4, 1).unwrap();
+
+        let hit = raycast(&model, Vec3::new(4.5, 4.5, 100.0), Vec3::NEG_Z, 500.0).unwrap();
+
+        assert!(hit.from_solid);
+        assert_eq!((hit.x, hit.y, hit.z), (4, 4, 4));
+        assert_eq!((hit.place_x, hit.place_y, hit.place_z), (4, 4, 5));
+        assert!((hit.t - 95.0).abs() < 0.01, "t = {}", hit.t);
     }
 }
 
