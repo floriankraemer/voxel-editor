@@ -63,8 +63,9 @@ impl OrbitCamera {
         self.target += (-right * delta.x + up * delta.y) * scale;
     }
 
+    /// Exponential, so that a scroll spread over several frames zooms as far as one.
     pub fn zoom(&mut self, scroll: f32) {
-        self.distance = (self.distance * (1.0 - scroll * 0.08)).clamp(2.0, 800.0);
+        self.distance = (self.distance * (-scroll * 0.08).exp()).clamp(2.0, 800.0);
     }
 
     /// `local` = pointer position relative to viewport min (points).
@@ -77,5 +78,23 @@ impl OrbitCamera {
         let far = inv.project_point3(Vec3::new(ndc_x, ndc_y, 1.0));
         let dir = (far - near).normalize_or_zero();
         (near, dir)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zoom_does_not_depend_on_how_frames_split_a_scroll() {
+        let mut once = OrbitCamera::for_volume(32, 32, 32);
+        let mut split = once.clone();
+
+        once.zoom(2.0);
+        for _ in 0..8 {
+            split.zoom(0.25);
+        }
+
+        assert!((once.distance - split.distance).abs() < 0.01);
     }
 }
