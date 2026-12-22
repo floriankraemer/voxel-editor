@@ -26,3 +26,6 @@ voxel_export.workspace = true
 [dev-dependencies]
 egui_kittest = "0.32"
 tempfile = "3"
+
+[lints]
+workspace = true

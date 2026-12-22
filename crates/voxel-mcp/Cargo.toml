@@ -24,3 +24,6 @@ voxel_export.workspace = true
 [dev-dependencies]
 rmcp = { workspace = true, features = ["client"] }
 tempfile = "3"
+
+[lints]
+workspace = true

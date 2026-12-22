@@ -34,3 +34,11 @@ voxel_core = { path = "crates/voxel-core" }
 voxel_vox = { path = "crates/voxel-vox" }
 voxel_export = { path = "crates/voxel-export" }
 voxel_mcp = { path = "crates/voxel-mcp" }
+
+# Complexity and size gates; the thresholds live in clippy.toml. Rust has no native
+# module-coupling lint, so coupling is bounded by the argument and size limits.
+[workspace.lints.clippy]
+cognitive_complexity = "deny"
+excessive_nesting = "deny"
+too_many_arguments = "deny"
+too_many_lines = "deny"
