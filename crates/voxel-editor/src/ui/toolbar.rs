@@ -74,12 +74,12 @@ fn export(editor: &mut Editor, dialogs: &dyn Dialogs) {
 
 fn mode_toggle(ui: &mut egui::Ui, editor: &mut Editor) {
     let current = editor.mode();
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        for (label, mode) in [("Model", EditMode::Model), ("World", EditMode::World)] {
-            mode_button(ui, editor, label, mode, current);
-        }
-    });
+    // The pair sits closer together. A nested row would push it off the toolbar's centre line.
+    let spacing = ui.spacing().item_spacing.x;
+    ui.spacing_mut().item_spacing.x = 4.0;
+    mode_button(ui, editor, "Model", EditMode::Model, current);
+    ui.spacing_mut().item_spacing.x = spacing;
+    mode_button(ui, editor, "World", EditMode::World, current);
 }
 
 fn mode_button(

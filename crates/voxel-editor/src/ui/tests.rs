@@ -91,6 +91,15 @@ fn drag(harness: &mut App, from: Pos2, with: PointerButton) {
 }
 
 #[test]
+fn mode_buttons_line_up_with_the_other_toolbar_buttons() {
+    let (_dir, harness) = app();
+    let centre = |label| harness.get_by_label(label).rect().center().y;
+
+    assert_eq!(centre("Model"), centre("Save"));
+    assert_eq!(centre("World"), centre("Frame"));
+}
+
+#[test]
 fn file_buttons_open_save_reload_and_export() {
     let (dir, mut harness) = app();
 
